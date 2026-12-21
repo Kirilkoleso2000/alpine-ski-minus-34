@@ -7,8 +7,8 @@ export interface WeatherPresetConfig {
   id: WeatherPresetId;
   label: string;
   sunDir: THREE.Vector3;
-  sunColor: THREE.Color; // Linear HDR
-  skyShadowColor: THREE.Color; // Saturated blue shadow tint
+  sunColor: THREE.Color; // Linear HDR (calibrated so snow stays < 0.92 while sparkles > 1.8)
+  skyShadowColor: THREE.Color; // Deep saturated alpine shadow tint (never muddy grey)
   sssColor: THREE.Color; // Two-tone snow subsurface tint
   fogColor: THREE.Color;
   sunMieColor: THREE.Color;
@@ -19,7 +19,7 @@ export interface WeatherPresetConfig {
   mieStrength: number;
   headlampFactor: number;
   starIntensity: number;
-  diamondDustFactor: number; // Extra airborne shimmering crystals in -34 frost
+  diamondDustFactor: number; // Shimmering airborne ice crystals in -34° frost
   gradeTint: THREE.Color; // Post-process color grading multiplier
   bloomStrength: number;
   bloomThreshold: number;
@@ -27,7 +27,7 @@ export interface WeatherPresetConfig {
 }
 
 /**
- * Shared uniform bag referenced by snow, foliage, rocks, peaks, and particle shaders.
+ * Shared uniform bag referenced by snow, foliage, rocks, peaks, shadows, and particle shaders.
  * Mutated in place every frame (zero allocations).
  */
 export interface AtmosphereUniforms {
@@ -53,74 +53,78 @@ export const WEATHER_PRESETS: Record<WeatherPresetId, WeatherPresetConfig> = {
   alpenglow: {
     id: 'alpenglow',
     label: 'ALPENGLOW',
-    sunDir: new THREE.Vector3(-0.48, 0.175, -0.86).normalize(),
-    sunColor: new THREE.Color().setRGB(2.65, 1.68, 1.08),
-    skyShadowColor: new THREE.Color().setRGB(0.14, 0.30, 0.64),
-    sssColor: new THREE.Color().setRGB(1.15, 0.56, 0.40),
-    fogColor: new THREE.Color().setRGB(0.38, 0.50, 0.74),
-    sunMieColor: new THREE.Color().setRGB(2.15, 1.02, 0.62),
-    skyZenithColor: new THREE.Color().setRGB(0.055, 0.14, 0.38),
-    skyHorizonColor: new THREE.Color().setRGB(0.56, 0.52, 0.68),
-    fogDensity: 0.0028,
-    heightFalloff: 0.011,
-    mieStrength: 0.96,
+    // Low golden-hour sun casts dramatic long sapphire-blue tree shadows across the piste
+    sunDir: new THREE.Vector3(-0.54, 0.145, -0.83).normalize(),
+    sunColor: new THREE.Color().setRGB(1.62, 1.04, 0.68),
+    skyShadowColor: new THREE.Color().setRGB(0.095, 0.215, 0.48),
+    sssColor: new THREE.Color().setRGB(0.96, 0.44, 0.34),
+    fogColor: new THREE.Color().setRGB(0.28, 0.38, 0.62),
+    sunMieColor: new THREE.Color().setRGB(1.78, 0.84, 0.48),
+    skyZenithColor: new THREE.Color().setRGB(0.032, 0.095, 0.28),
+    skyHorizonColor: new THREE.Color().setRGB(0.48, 0.40, 0.56),
+    fogDensity: 0.0024,
+    heightFalloff: 0.013,
+    mieStrength: 0.94,
     headlampFactor: 0.0,
     starIntensity: 0.0,
-    diamondDustFactor: 0.25,
+    diamondDustFactor: 0.32,
     gradeTint: new THREE.Color().setRGB(1.03, 0.99, 0.97),
-    bloomStrength: 0.52,
-    bloomThreshold: 1.08,
-    exposure: 1.06,
+    bloomStrength: 0.48,
+    bloomThreshold: 1.16,
+    exposure: 1.02,
   },
   frost34: {
     id: 'frost34',
     label: 'МОРОЗ −34°',
-    sunDir: new THREE.Vector3(0.32, 0.23, -0.92).normalize(),
-    sunColor: new THREE.Color().setRGB(1.55, 1.72, 1.92),
-    skyShadowColor: new THREE.Color().setRGB(0.16, 0.31, 0.48),
-    sssColor: new THREE.Color().setRGB(0.55, 0.85, 1.05),
-    fogColor: new THREE.Color().setRGB(0.54, 0.66, 0.78),
-    sunMieColor: new THREE.Color().setRGB(1.32, 1.44, 1.58),
-    skyZenithColor: new THREE.Color().setRGB(0.22, 0.34, 0.48),
-    skyHorizonColor: new THREE.Color().setRGB(0.62, 0.73, 0.84),
-    fogDensity: 0.0112,
-    heightFalloff: 0.008,
-    mieStrength: 0.62,
+    // Frigid steel-blue Arctic fog with crisp depth separation (never flat whiteout) + glittering ice dust
+    sunDir: new THREE.Vector3(0.42, 0.175, -0.89).normalize(),
+    sunColor: new THREE.Color().setRGB(1.04, 1.18, 1.34),
+    skyShadowColor: new THREE.Color().setRGB(0.095, 0.195, 0.34),
+    sssColor: new THREE.Color().setRGB(0.36, 0.64, 0.86),
+    fogColor: new THREE.Color().setRGB(0.34, 0.44, 0.56),
+    sunMieColor: new THREE.Color().setRGB(0.92, 1.04, 1.18),
+    skyZenithColor: new THREE.Color().setRGB(0.11, 0.19, 0.31),
+    skyHorizonColor: new THREE.Color().setRGB(0.41, 0.50, 0.60),
+    fogDensity: 0.0068,
+    heightFalloff: 0.010,
+    mieStrength: 0.72,
     headlampFactor: 0.0,
     starIntensity: 0.0,
     diamondDustFactor: 1.0,
-    gradeTint: new THREE.Color().setRGB(0.92, 0.99, 1.07),
-    bloomStrength: 0.48,
-    bloomThreshold: 1.12,
-    exposure: 1.02,
+    gradeTint: new THREE.Color().setRGB(0.88, 0.97, 1.09),
+    bloomStrength: 0.46,
+    bloomThreshold: 1.16,
+    exposure: 1.0,
   },
   night: {
     id: 'night',
     label: 'НОЧЬ',
-    sunDir: new THREE.Vector3(-0.36, 0.48, -0.80).normalize(),
-    sunColor: new THREE.Color().setRGB(0.17, 0.27, 0.48),
-    skyShadowColor: new THREE.Color().setRGB(0.022, 0.045, 0.115),
-    sssColor: new THREE.Color().setRGB(0.09, 0.18, 0.38),
-    fogColor: new THREE.Color().setRGB(0.028, 0.055, 0.125),
-    sunMieColor: new THREE.Color().setRGB(0.11, 0.20, 0.38),
-    skyZenithColor: new THREE.Color().setRGB(0.008, 0.016, 0.045),
-    skyHorizonColor: new THREE.Color().setRGB(0.036, 0.072, 0.16),
-    fogDensity: 0.0054,
-    heightFalloff: 0.012,
-    mieStrength: 0.45,
+    // True pitch-deep alpine midnight blue so the helmet LED headlamp carves a dramatic light tunnel
+    sunDir: new THREE.Vector3(-0.34, 0.52, -0.78).normalize(),
+    sunColor: new THREE.Color().setRGB(0.048, 0.082, 0.165),
+    skyShadowColor: new THREE.Color().setRGB(0.0065, 0.014, 0.036),
+    sssColor: new THREE.Color().setRGB(0.022, 0.048, 0.115),
+    fogColor: new THREE.Color().setRGB(0.0085, 0.017, 0.042),
+    sunMieColor: new THREE.Color().setRGB(0.042, 0.082, 0.175),
+    skyZenithColor: new THREE.Color().setRGB(0.0022, 0.0052, 0.016),
+    skyHorizonColor: new THREE.Color().setRGB(0.013, 0.026, 0.062),
+    fogDensity: 0.0046,
+    heightFalloff: 0.013,
+    mieStrength: 0.42,
     headlampFactor: 1.0,
     starIntensity: 1.0,
-    diamondDustFactor: 0.55,
-    gradeTint: new THREE.Color().setRGB(0.94, 0.98, 1.06),
-    bloomStrength: 0.64,
-    bloomThreshold: 0.96,
-    exposure: 1.12,
+    diamondDustFactor: 0.65,
+    gradeTint: new THREE.Color().setRGB(0.93, 0.98, 1.07),
+    bloomStrength: 0.56,
+    bloomThreshold: 1.05,
+    exposure: 1.06,
   },
 };
 
 /**
- * Manages the procedural atmospheric sky dome, scene directional/hemisphere lights,
- * smooth preset transitions across Alpenglow / Frost -34° / Night, and shared shader uniforms.
+ * Manages the procedural HDR sky dome (with Rayleigh gradient, high-altitude cirrus bands,
+ * Mie solar aureole, soft alpine moon, and twinkling stars), PBR lights for the first-person rig,
+ * and smooth weather transitions across Alpenglow / Мороз −34° / Ночь.
  */
 export class AlpineAtmosphere {
   public readonly uniforms: AtmosphereUniforms;
@@ -130,9 +134,9 @@ export class AlpineAtmosphere {
 
   public currentPresetId: WeatherPresetId = 'alpenglow';
   public currentGradeTint = new THREE.Color(1, 1, 1);
-  public currentBloomStrength = 0.52;
-  public currentBloomThreshold = 1.08;
-  public currentExposure = 1.06;
+  public currentBloomStrength = 0.48;
+  public currentBloomThreshold = 1.16;
+  public currentExposure = 1.02;
   public currentNightFactor = 0;
 
   private readonly skyMat: THREE.ShaderMaterial;
@@ -164,12 +168,11 @@ export class AlpineAtmosphere {
     this.skyHorizonUniform.copy(initial.skyHorizonColor);
     this.currentGradeTint.copy(initial.gradeTint);
 
-    // Three.js lights for standard PBR objects (3D skis, poles, metallic edges, finish gantry)
-    this.dirLight = new THREE.DirectionalLight(0xffdcb8, 3.2);
-    this.hemiLight = new THREE.HemisphereLight(0x4b78c2, 0x263a5c, 1.15);
+    // Three.js PBR lights for first-person 3D skis, metallic steel edges, and carbon poles
+    this.dirLight = new THREE.DirectionalLight(0xffdcb8, 2.2);
+    this.hemiLight = new THREE.HemisphereLight(0x4b78c2, 0x203254, 0.95);
 
-    // Procedural HDR Sky Dome with Mie solar aureole, crisp sun disc, and alpine night stars
-    const skyGeo = new THREE.SphereGeometry(1450, 32, 20);
+    const skyGeo = new THREE.SphereGeometry(1550, 40, 24);
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -180,6 +183,7 @@ export class AlpineAtmosphere {
         uSunMieColor: this.uniforms.uSunMieColor,
         uMieStrength: this.uniforms.uMieStrength,
         uStarIntensity: { value: 0.0 },
+        uNightFactor: { value: 0.0 },
         uTime: this.uniforms.uTime,
       },
       vertexShader: /* glsl */ `
@@ -196,8 +200,26 @@ export class AlpineAtmosphere {
         uniform vec3 uSunMieColor;
         uniform float uMieStrength;
         uniform float uStarIntensity;
+        uniform float uNightFactor;
         uniform float uTime;
         varying vec3 vDir;
+
+        float hash21(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.x + p3.y) * p3.z);
+        }
+
+        float noise2(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
 
         float starHash(vec3 p) {
           p = fract(p * 0.3183099 + 0.1);
@@ -210,33 +232,55 @@ export class AlpineAtmosphere {
           float h = clamp(dir.y, 0.0, 1.0);
 
           // Rayleigh vertical atmospheric gradient
-          float horizonPow = pow(1.0 - h, 2.65);
+          float horizonPow = pow(1.0 - h, 2.85);
           vec3 sky = mix(uZenithColor, uHorizonColor, horizonPow);
 
-          // Lower hemisphere blends smoothly into horizon fog
+          // Lower hemisphere blends cleanly into horizon haze
           if (dir.y < 0.0) {
-            sky = mix(uHorizonColor, uHorizonColor * 0.65, clamp(-dir.y * 2.5, 0.0, 1.0));
+            sky = mix(uHorizonColor, uHorizonColor * 0.55, clamp(-dir.y * 2.8, 0.0, 1.0));
           }
 
-          // Mie solar scattering & HDR sun disc
-          float sunCos = max(dot(dir, normalize(uSunDir)), 0.0);
-          float mieHalo = pow(sunCos, 5.5) * 0.55 + pow(sunCos, 36.0) * 1.15;
-          float sunDisc = smoothstep(0.9991, 0.99975, sunCos);
+          vec3 L = normalize(uSunDir);
+          float sunCos = max(dot(dir, L), 0.0);
 
+          // High-altitude wispy alpine cirrus clouds lit in rose-gold Alpenglow
+          if (dir.y > 0.025 && uNightFactor < 0.95) {
+            vec2 cloudUv = dir.xz / (dir.y + 0.18) * 1.45 + vec2(uTime * 0.004, -uTime * 0.002);
+            float c1 = noise2(cloudUv * vec2(1.6, 0.7));
+            float c2 = noise2(cloudUv * vec2(3.8, 1.9) + vec2(5.2, 1.3));
+            float wisp = smoothstep(0.56, 0.88, c1 * 0.65 + c2 * 0.35);
+            float cloudFade = smoothstep(0.025, 0.18, dir.y) * (1.0 - smoothstep(0.45, 0.85, dir.y));
+            vec3 cloudCol = mix(uHorizonColor * 1.08, uSunMieColor * 0.95, pow(sunCos, 2.2) * 0.75 + 0.15);
+            sky = mix(sky, cloudCol, wisp * cloudFade * 0.42 * (1.0 - uNightFactor));
+          }
+
+          // Mie solar aureole & celestial disc (sun by day, soft pale alpine moon at night)
+          float mieHalo = pow(sunCos, 5.0) * 0.42 + pow(sunCos, 28.0) * 0.88;
           sky += uSunMieColor * mieHalo * uMieStrength;
-          // Bright HDR sun disc (>4.0) caught cleanly by selective bloom
-          sky += uSunMieColor * sunDisc * (3.6 * uMieStrength + 0.6);
 
-          // Crisp alpine night stars in dark zenith sky
-          if (uStarIntensity > 0.01 && dir.y > 0.05) {
-            vec3 starCell = floor(dir * 260.0);
+          // Day sun disc (HDR > 3.0 caught smoothly by multi-level bloom)
+          float sunDisc = smoothstep(0.9988, 0.9997, sunCos);
+          float dayWeight = 1.0 - uNightFactor;
+          sky += uSunMieColor * sunDisc * (2.9 * uMieStrength + 0.5) * dayWeight;
+
+          // Subtle soft cold moon disc at night (kept below harsh bloom spike -> zero square artifacts!)
+          if (uNightFactor > 0.01) {
+            float moonDisc = smoothstep(0.9991, 0.99965, sunCos);
+            float moonGlow = pow(sunCos, 64.0) * 0.32;
+            sky += vec3(0.55, 0.68, 0.95) * (moonDisc * 0.85 + moonGlow) * uNightFactor;
+          }
+
+          // Crisp alpine night stars in dark zenith sky (kept cleanly below bloom artifact threshold)
+          if (uStarIntensity > 0.01 && dir.y > 0.04) {
+            vec3 starCell = floor(dir * 290.0);
             float rnd = starHash(starCell);
-            if (rnd > 0.9965) {
+            if (rnd > 0.9958) {
               vec3 cellCenter = normalize(starCell + 0.5);
-              float d = length(dir - cellCenter) * 260.0;
-              float twinkle = 0.72 + 0.28 * sin(uTime * 2.5 + rnd * 90.0);
-              float starBright = smoothstep(0.42, 0.06, d) * twinkle * smoothstep(0.05, 0.3, dir.y);
-              sky += vec3(0.85, 0.92, 1.15) * starBright * 2.4 * uStarIntensity;
+              float d = length(dir - cellCenter) * 290.0;
+              float twinkle = 0.68 + 0.32 * sin(uTime * 2.2 + rnd * 110.0);
+              float starBright = smoothstep(0.36, 0.08, d) * twinkle * smoothstep(0.04, 0.28, dir.y);
+              vec3 starHue = mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.92, 0.82), fract(rnd * 37.0));
+              sky += starHue * starBright * 0.92 * uStarIntensity;
             }
           }
 
@@ -279,6 +323,7 @@ export class AlpineAtmosphere {
       this.currentNightFactor = p.headlampFactor;
       this.starIntensity = p.starIntensity;
       this.skyMat.uniforms.uStarIntensity.value = this.starIntensity;
+      this.skyMat.uniforms.uNightFactor.value = this.currentNightFactor;
     }
   }
 
@@ -319,6 +364,7 @@ export class AlpineAtmosphere {
     this.currentNightFactor += (target.headlampFactor - this.currentNightFactor) * t;
     this.starIntensity += (target.starIntensity - this.starIntensity) * t;
     this.skyMat.uniforms.uStarIntensity.value = this.starIntensity;
+    this.skyMat.uniforms.uNightFactor.value = this.currentNightFactor;
 
     // Sync headlamp uniforms for all custom GLSL shaders
     this.uniforms.uHeadlampPos.value.copy(helmetCam.headlampPos);
@@ -329,6 +375,7 @@ export class AlpineAtmosphere {
     this.skyMesh.position.copy(helmetCam.camera.position);
 
     // Sync PBR directional & hemisphere lights for 3D skis, poles, and metallic edges
+    // At night, dim directional/hemisphere drastically so skis are sculpted by the headlamp rim!
     const camPos = helmetCam.camera.position;
     this.dirLight.position
       .copy(camPos)
@@ -337,14 +384,14 @@ export class AlpineAtmosphere {
     this.dirLight.target.updateMatrixWorld();
 
     this.dirLight.color.setRGB(
-      clamp(this.uniforms.uSunColor.value.r * 0.5, 0, 1.5),
-      clamp(this.uniforms.uSunColor.value.g * 0.5, 0, 1.5),
-      clamp(this.uniforms.uSunColor.value.b * 0.5, 0, 1.5)
+      clamp(this.uniforms.uSunColor.value.r * 0.62, 0, 1.4),
+      clamp(this.uniforms.uSunColor.value.g * 0.62, 0, 1.4),
+      clamp(this.uniforms.uSunColor.value.b * 0.62, 0, 1.4)
     );
-    this.dirLight.intensity = 2.4 * (1.0 - this.currentNightFactor * 0.82);
+    this.dirLight.intensity = 2.1 * (1.0 - this.currentNightFactor * 0.90);
 
     this.hemiLight.color.copy(this.skyHorizonUniform);
     this.hemiLight.groundColor.copy(this.uniforms.uSkyShadowColor.value);
-    this.hemiLight.intensity = 1.15 * (1.0 - this.currentNightFactor * 0.72);
+    this.hemiLight.intensity = 0.95 * (1.0 - this.currentNightFactor * 0.88);
   }
 }

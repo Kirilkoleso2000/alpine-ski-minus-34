@@ -403,7 +403,7 @@ export class AlpineSkiGame {
       .copy(this.helmetCam.headlampPos)
       .addScaledVector(this.helmetCam.headlampDir, 25);
     this.helmetCam.headlampTarget.updateMatrixWorld();
-    this.helmetCam.lightConeMesh.visible = false;
+    this.helmetCam.lightConeGroup.visible = false;
 
     this.atmosphere.update(dt, this.elapsedTotal, this.helmetCam);
     this.particles.update(dt, this.elapsedTotal, this.physics, camX, camY, this.menuFlyZ);

@@ -4,17 +4,17 @@ import { GameSettings } from '../core/types';
 import { SkiPhysics } from '../physics/skiPhysics';
 
 /**
- * Helmet-mounted GoPro action camera with dynamic focal-length FOV (18mm -> 15mm with speed),
+ * Helmet-mounted GoPro action camera with dynamic focal-length FOV (e.g., 18mm -> 15mm with speed),
  * inertial horizon roll, landing suspension spring, corduroy chatter, near-miss impulse,
- * and a smoothly lagging night headlamp (SpotLight + volumetric cone).
+ * and a smoothly lagging Night LED headlamp (SpotLight + visible dual-shell volumetric light cone).
  */
 export class HelmetCamera {
   public readonly camera: THREE.PerspectiveCamera;
   public readonly headlamp: THREE.SpotLight;
   public readonly headlampTarget: THREE.Object3D;
-  public readonly lightConeMesh: THREE.Mesh;
+  public readonly lightConeGroup = new THREE.Group();
 
-  // Exposed for custom GLSL shaders (snow, trees, rocks)
+  // Exposed for custom GLSL shaders (snow, trees, rocks, particles)
   public readonly headlampPos = new THREE.Vector3();
   public readonly headlampDir = new THREE.Vector3(0, -0.2, -1);
   public headlampIntensity = 0;
@@ -36,89 +36,118 @@ export class HelmetCamera {
 
   // Lagged headlamp orientation
   private lampYaw = 0;
-  private lampPitch = -0.24;
+  private lampPitch = -0.22;
 
   // Zero-alloc scratch
   private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly tmpQuat = new THREE.Quaternion();
-  private readonly coneMat: THREE.ShaderMaterial;
+  private readonly coneUniforms: {
+    uIntensity: { value: number };
+    uTime: { value: number };
+  };
 
   constructor(aspect: number) {
-    this.camera = new THREE.PerspectiveCamera(68, aspect, 0.08, 1800);
+    this.camera = new THREE.PerspectiveCamera(68, aspect, 0.08, 1900);
 
-    // Night headlamp SpotLight (tuned so close-range PBR skis stay richly detailed, never blown out;
-    // snow, trees, rocks, and particles use high-range evalHeadlamp in GLSL directly)
-    this.headlamp = new THREE.SpotLight(0xdff2ff, 0, 65, Math.PI / 4.2, 0.72, 1.1);
+    // Night headlamp SpotLight (balanced for close-range PBR skis/poles; world GLSL shaders use evalHeadlamp directly)
+    this.headlamp = new THREE.SpotLight(0xd8eeff, 0, 55, Math.PI / 4.2, 0.72, 1.25);
     this.headlampTarget = new THREE.Object3D();
     this.headlamp.target = this.headlampTarget;
 
-    // Volumetric headlamp cone mesh (additive Fresnel-faded beam visible in Night preset)
-    const coneLen = 42;
-    const coneRadius = 11.5;
-    const coneGeo = new THREE.ConeGeometry(coneRadius, coneLen, 28, 1, true);
-    // Shift apex to origin and orient along -Z
-    coneGeo.translate(0, -coneLen * 0.5, 0);
-    coneGeo.rotateX(Math.PI * 0.5);
+    // Dual-shell volumetric forward-scattered headlamp beam (inner intense core + outer misty spill)
+    // Uses axial distance falloff rather than grazing dot(N,V) so the volumetric cone is clearly visible from helmet POV!
+    this.coneUniforms = {
+      uIntensity: { value: 0.0 },
+      uTime: { value: 0.0 },
+    };
 
-    this.coneMat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      uniforms: {
-        uIntensity: { value: 0.0 },
-        uColor: { value: new THREE.Color(0xc8e7ff) },
-        uTime: { value: 0.0 },
-      },
-      vertexShader: /* glsl */ `
-        varying vec3 vLocalPos;
-        varying vec3 vNormalView;
-        varying vec3 vViewPos;
-        void main() {
-          vLocalPos = position;
-          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          vViewPos = -mvPos.xyz;
-          vNormalView = normalize(normalMatrix * normal);
-          gl_Position = projectionMatrix * mvPos;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform float uIntensity;
-        uniform vec3 uColor;
-        uniform float uTime;
-        varying vec3 vLocalPos;
-        varying vec3 vNormalView;
-        varying vec3 vViewPos;
+    const buildVolumetricShell = (
+      length: number,
+      radius: number,
+      opacityScale: number,
+      colorHex: number
+    ): THREE.Mesh => {
+      const geo = new THREE.ConeGeometry(radius, length, 24, 1, true);
+      geo.translate(0, -length * 0.5, 0);
+      geo.rotateX(Math.PI * 0.5);
 
-        void main() {
-          if (uIntensity <= 0.001) discard;
-          float dist = clamp(-vLocalPos.z / 42.0, 0.0, 1.0);
-          // Fade out near camera lens and far at end of beam
-          float nearFade = smoothstep(0.02, 0.14, dist);
-          float farFade = pow(1.0 - dist, 2.1);
+      const mat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uIntensity: this.coneUniforms.uIntensity,
+          uTime: this.coneUniforms.uTime,
+          uColor: { value: new THREE.Color(colorHex) },
+          uLength: { value: length },
+          uOpacity: { value: opacityScale },
+        },
+        vertexShader: /* glsl */ `
+          varying vec3 vLocalPos;
+          varying vec3 vNormalView;
+          varying vec3 vViewPos;
+          void main() {
+            vLocalPos = position;
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            vViewPos = -mvPos.xyz;
+            vNormalView = normalize(normalMatrix * normal);
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uIntensity;
+          uniform float uTime;
+          uniform vec3 uColor;
+          uniform float uLength;
+          uniform float uOpacity;
 
-          // Soft volumetric edge falloff using view-space normal dot view vector
-          vec3 V = normalize(vViewPos);
-          float edge = abs(dot(normalize(vNormalView), V));
-          float softEdge = pow(edge, 1.75);
+          varying vec3 vLocalPos;
+          varying vec3 vNormalView;
+          varying vec3 vViewPos;
 
-          // Subtle shimmering air-dust turbulence inside light cone
-          float dust = 0.88 + 0.12 * sin(vLocalPos.z * 0.45 - uTime * 5.0 + vLocalPos.x * 0.9);
-          float alpha = nearFade * farFade * softEdge * uIntensity * 0.14 * dust;
-          gl_FragColor = vec4(uColor * alpha * 1.6, alpha);
-        }
-      `,
-    });
+          void main() {
+            if (uIntensity <= 0.002) discard;
 
-    this.lightConeMesh = new THREE.Mesh(coneGeo, this.coneMat);
-    this.lightConeMesh.frustumCulled = false;
-    this.lightConeMesh.visible = false;
+            float zDist = -vLocalPos.z;
+            float distNorm = clamp(zDist / uLength, 0.0, 1.0);
+
+            // Fade smoothly right in front of goggles (0.5m -> 3.5m) and taper softly down the slope
+            float nearFade = smoothstep(0.03, 0.16, distNorm);
+            float farFade = pow(1.0 - distNorm, 1.95);
+
+            // Soft grazing-edge feathering that stays luminous even when viewed near the cone apex
+            vec3 V = normalize(vViewPos);
+            float viewEdge = abs(dot(normalize(vNormalView), V));
+            float softWall = smoothstep(0.0, 0.42, viewEdge + 0.18);
+
+            // Swirling freezing air-mist turbulence streaming through the headlamp beam
+            float mist1 = sin(vLocalPos.z * 0.38 - uTime * 6.5 + vLocalPos.x * 0.85) * 0.5 + 0.5;
+            float mist2 = cos(vLocalPos.z * 0.72 - uTime * 10.2 - vLocalPos.y * 1.1) * 0.5 + 0.5;
+            float mist = 0.72 + 0.28 * (mist1 * 0.6 + mist2 * 0.4);
+
+            float alpha = nearFade * farFade * softWall * uIntensity * uOpacity * mist;
+            gl_FragColor = vec4(uColor * alpha * 1.35, alpha);
+          }
+        `,
+      });
+
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 8;
+      return mesh;
+    };
+
+    const innerCore = buildVolumetricShell(36, 4.4, 0.11, 0xdcf0ff);
+    const outerSpill = buildVolumetricShell(44, 10.2, 0.065, 0x8ec3f8);
+    this.lightConeGroup.add(innerCore, outerSpill);
+    this.lightConeGroup.visible = false;
   }
 
   public addToScene(scene: THREE.Scene): void {
     scene.add(this.headlamp);
     scene.add(this.headlampTarget);
-    scene.add(this.lightConeMesh);
+    scene.add(this.lightConeGroup);
   }
 
   public resize(aspect: number): void {
@@ -137,13 +166,13 @@ export class HelmetCamera {
     this.nearMissImpulseYaw = 0;
     this.crashShake = 0;
     this.lampYaw = physics.yaw;
-    this.lampPitch = -0.24;
+    this.lampPitch = -0.20;
   }
 
   public applyNearMiss(side: number, closeness: number): void {
-    // Quick flinch away from the grazed spruce/rock
-    this.nearMissImpulseRoll = -side * (0.09 + closeness * 0.08);
-    this.nearMissImpulseYaw = side * (0.04 + closeness * 0.035);
+    // Quick adrenaline flinch away from grazed spruce/rock
+    this.nearMissImpulseRoll = -side * (0.095 + closeness * 0.085);
+    this.nearMissImpulseYaw = side * (0.042 + closeness * 0.036);
   }
 
   public applyCrash(): void {
@@ -160,7 +189,7 @@ export class HelmetCamera {
   ): void {
     // 1. Trigger landing suspension impulse
     if (physics.events.landedImpact > 0) {
-      this.springVel -= 3.4 + physics.events.landedImpact * 4.8;
+      this.springVel -= 3.5 + physics.events.landedImpact * 4.9;
     }
 
     // Damped spring-mass suspension for landing compression & knee absorption
@@ -176,17 +205,17 @@ export class HelmetCamera {
     this.nearMissImpulseYaw *= decay;
     this.crashShake = Math.max(0, this.crashShake - dt * 2.2);
 
-    // 2. Dynamic focal length FOV: base focalMm (e.g. 18mm) widens by up to 3mm (to 15mm) at high speed!
+    // 2. Dynamic focal length FOV: base focalMm (15..20mm, default 18mm) widens by up to 3mm at high speed!
     const speedNorm = clamp((physics.speedKmh - 25) / 105, 0, 1);
     const effectiveFocalMm = clamp(
       settings.focalMm - speedNorm * 3.0 - physics.nearMissBoost * 1.15,
       11.5,
-      30.0
+      24.0
     );
     // 35mm full-frame vertical sensor height = 24mm
     const targetFov = clamp(
       2.0 * Math.atan(24.0 / (2.0 * effectiveFocalMm)) * (180.0 / Math.PI),
-      46.0,
+      52.0,
       102.0
     );
     this.currentFov = lerp(this.currentFov, targetFov, clamp(dt * 6.5, 0, 1));
@@ -212,23 +241,20 @@ export class HelmetCamera {
     const shakeX = Math.sin(elapsed * 53.0) * shakeAmt;
     const shakeY = Math.cos(elapsed * 61.0) * shakeAmt;
 
-    // 5. Inertial camera orientation: look down the slope, roll into carving arcs
+    // 5. Inertial camera orientation: look down the slope, bank into carving arcs
     const targetYaw = physics.yaw - physics.edgeAngle * 0.08 + this.nearMissImpulseYaw;
     this.currentYaw = lerp(this.currentYaw, targetYaw, clamp(dt * 11.0, 0, 1));
 
-    // Pitch looks naturally down the ~17 deg slope, slightly lifting on takeoff and dipping slightly on tuck
     const airPitch = physics.isAirborne ? clamp(physics.vy * 0.018, -0.1, 0.14) : 0;
     const targetPitch = -0.25 - physics.tuck * 0.045 + airPitch + this.springOffset * 0.22;
     this.currentPitch = lerp(this.currentPitch, targetPitch, clamp(dt * 7.5, 0, 1));
 
-    // Inertial horizon roll (banking right = negative Z roll in Three.js camera space)
     const targetRoll =
       -physics.edgeAngle * (0.19 + speedNorm * 0.11) +
       this.nearMissImpulseRoll +
       chatterRoll;
     this.currentRoll = lerp(this.currentRoll, targetRoll, clamp(dt * 7.5, 0, 1));
 
-    // Position camera above skier boots (leaning slightly inward on carving edge)
     const rightX = Math.cos(this.currentYaw);
     const rightZ = -Math.sin(this.currentYaw);
     const bodyLeanOffset = physics.edgeAngle * 0.34;
@@ -242,17 +268,17 @@ export class HelmetCamera {
     this.tmpEuler.set(this.currentPitch, this.currentYaw, this.currentRoll, 'YXZ');
     this.camera.quaternion.setFromEuler(this.tmpEuler);
 
-    // 6. Night headlamp with smooth helmet gaze lag
-    this.lampYaw = lerp(this.lampYaw, this.currentYaw, clamp(dt * 5.2, 0, 1));
-    this.lampPitch = lerp(this.lampPitch, this.currentPitch - 0.03, clamp(dt * 5.2, 0, 1));
+    // 6. Night helmet LED headlamp with smooth gaze inertia lag
+    this.lampYaw = lerp(this.lampYaw, this.currentYaw, clamp(dt * 5.0, 0, 1));
+    this.lampPitch = lerp(this.lampPitch, this.currentPitch + 0.015, clamp(dt * 5.0, 0, 1));
 
     this.headlampIntensity = nightFactor;
-    this.headlamp.intensity = nightFactor * 4.2;
+    this.headlamp.intensity = nightFactor * 3.4;
 
-    // Place headlamp slightly above camera (mounted on helmet brow)
+    // Mount headlamp slightly above & forward of helmet brow so volumetric cone frames upper view cleanly
     this.headlampPos.set(
       this.camera.position.x,
-      this.camera.position.y + 0.16,
+      this.camera.position.y + 0.26,
       this.camera.position.z
     );
     this.headlamp.position.copy(this.headlampPos);
@@ -264,18 +290,20 @@ export class HelmetCamera {
 
     this.headlampTarget.position
       .copy(this.headlampPos)
-      .addScaledVector(this.headlampDir, 25.0);
+      .addScaledVector(this.headlampDir, 28.0);
     this.headlampTarget.updateMatrixWorld();
 
-    // Update volumetric beam cone
-    this.lightConeMesh.visible = nightFactor > 0.01;
-    if (this.lightConeMesh.visible) {
-      this.lightConeMesh.position.copy(this.headlampPos);
+    // Update dual-shell volumetric beam cone
+    this.lightConeGroup.visible = nightFactor > 0.01;
+    if (this.lightConeGroup.visible) {
+      this.lightConeGroup.position
+        .copy(this.headlampPos)
+        .addScaledVector(this.headlampDir, 0.35);
       this.tmpEuler.set(this.lampPitch, this.lampYaw, 0, 'YXZ');
       this.tmpQuat.setFromEuler(this.tmpEuler);
-      this.lightConeMesh.quaternion.copy(this.tmpQuat);
-      this.coneMat.uniforms.uIntensity.value = nightFactor;
-      this.coneMat.uniforms.uTime.value = elapsed;
+      this.lightConeGroup.quaternion.copy(this.tmpQuat);
+      this.coneUniforms.uIntensity.value = nightFactor;
+      this.coneUniforms.uTime.value = elapsed;
     }
   }
 }
