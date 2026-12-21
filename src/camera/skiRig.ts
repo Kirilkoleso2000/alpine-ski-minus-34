@@ -30,15 +30,17 @@ export class FirstPersonSkiRig {
 
     this.topsheetMat = new THREE.MeshStandardMaterial({
       map: topsheetTex,
-      roughness: 0.28,
-      metalness: 0.18,
+      roughness: 0.42,
+      metalness: 0.12,
     });
 
-    // High-sheen brushed steel edges that catch blinding sun & headlamp specular highlights
+    // High-sheen brushed steel edges that catch crisp sun & headlamp specular glints
     this.edgeMat = new THREE.MeshStandardMaterial({
-      color: 0xdce7f2,
-      roughness: 0.14,
-      metalness: 0.94,
+      color: 0xe6f1fc,
+      roughness: 0.12,
+      metalness: 0.92,
+      emissive: 0x162230,
+      emissiveIntensity: 0.35,
     });
 
     const poleShaftMat = new THREE.MeshStandardMaterial({
@@ -164,12 +166,12 @@ export class FirstPersonSkiRig {
     for (let i = 0; i < segsZ; i++) {
       const r0 = i * 4;
       const r1 = (i + 1) * 4;
-      // Left bevel
-      indices.push(r0 + 0, r1 + 0, r1 + 1, r0 + 0, r1 + 1, r0 + 1);
-      // Top surface
-      indices.push(r0 + 1, r1 + 1, r1 + 2, r0 + 1, r1 + 2, r0 + 2);
-      // Right bevel
-      indices.push(r0 + 2, r1 + 2, r1 + 3, r0 + 2, r1 + 3, r0 + 3);
+      // Left bevel (normal points -X/+Y)
+      indices.push(r0 + 0, r0 + 1, r1 + 1, r0 + 0, r1 + 1, r1 + 0);
+      // Top surface (normal points +Y)
+      indices.push(r0 + 1, r0 + 2, r1 + 2, r0 + 1, r1 + 2, r1 + 1);
+      // Right bevel (normal points +X/+Y)
+      indices.push(r0 + 2, r0 + 3, r1 + 3, r0 + 2, r1 + 3, r1 + 2);
     }
 
     const geo = new THREE.BufferGeometry();

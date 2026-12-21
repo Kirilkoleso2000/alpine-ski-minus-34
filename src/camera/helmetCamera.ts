@@ -46,8 +46,9 @@ export class HelmetCamera {
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(68, aspect, 0.08, 1800);
 
-    // Night headlamp SpotLight
-    this.headlamp = new THREE.SpotLight(0xdff2ff, 0, 145, Math.PI / 5.2, 0.62, 1.35);
+    // Night headlamp SpotLight (tuned so close-range PBR skis stay richly detailed, never blown out;
+    // snow, trees, rocks, and particles use high-range evalHeadlamp in GLSL directly)
+    this.headlamp = new THREE.SpotLight(0xdff2ff, 0, 65, Math.PI / 4.2, 0.72, 1.1);
     this.headlampTarget = new THREE.Object3D();
     this.headlamp.target = this.headlampTarget;
 
@@ -246,7 +247,7 @@ export class HelmetCamera {
     this.lampPitch = lerp(this.lampPitch, this.currentPitch - 0.03, clamp(dt * 5.2, 0, 1));
 
     this.headlampIntensity = nightFactor;
-    this.headlamp.intensity = nightFactor * 420.0;
+    this.headlamp.intensity = nightFactor * 4.2;
 
     // Place headlamp slightly above camera (mounted on helmet brow)
     this.headlampPos.set(

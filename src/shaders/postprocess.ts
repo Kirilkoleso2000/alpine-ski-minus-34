@@ -228,15 +228,17 @@ export class AlpinePostProcessor {
           return mix(lo, hi, step(vec3(0.0031308), c));
         }
 
-        // Brown-Conrady wide-angle GoPro barrel distortion
+        // Brown-Conrady wide-angle GoPro barrel distortion with exact corner zoom compensation
         vec2 distortUv(vec2 uv, float k) {
           vec2 p = uv * 2.0 - 1.0;
-          vec2 aspectP = vec2(p.x * min(uAspect, 1.78) / 1.35, p.y);
+          float scaleX = min(uAspect, 1.85) / 1.35;
+          vec2 aspectP = vec2(p.x * scaleX, p.y);
           float r2 = dot(aspectP, aspectP);
-          float k1 = k * 0.19;
-          float k2 = k * 0.055;
-          // Auto zoom-in compensation so distorted frame fills viewport cleanly
-          float zoom = 1.0 / (1.0 + k1 * 1.02 + k2 * 1.05);
+          float k1 = k * 0.14;
+          float k2 = k * 0.032;
+          // Exact maximum corner r2 guarantees distorted UV stays strictly inside [0, 1] (zero edge streaking)
+          float maxR2 = scaleX * scaleX + 1.0;
+          float zoom = 1.0 / (1.0 + k1 * maxR2 + k2 * maxR2 * maxR2);
           vec2 distorted = p * zoom * (1.0 + k1 * r2 + k2 * r2 * r2);
           return distorted * 0.5 + 0.5;
         }
