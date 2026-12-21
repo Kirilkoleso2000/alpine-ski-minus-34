@@ -120,7 +120,12 @@ export class AlpineSkiGame {
       powerPreference: 'high-performance',
       stencil: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const gl = this.renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const gpuStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+    const maxDpr = /swiftshader|llvmpipe|software/i.test(gpuStr) ? 1.0 : 1.5;
+
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.toneMapping = THREE.NoToneMapping; // ACES Filmic applied once in final optical composite
 
@@ -142,7 +147,8 @@ export class AlpineSkiGame {
     const snowMat = createAlpineSnowMaterial(
       this.atmosphere.uniforms,
       this.physics.trailA,
-      this.physics.trailB
+      this.physics.trailB,
+      this.physics.trailBounds
     );
     this.terrain = new TrackTerrainMesh(snowMat);
     this.scene.add(this.terrain.mesh);
@@ -297,7 +303,7 @@ export class AlpineSkiGame {
   private handleResize(): void {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);

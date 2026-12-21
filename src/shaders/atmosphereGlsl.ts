@@ -27,6 +27,29 @@ float valueNoise2(vec2 p) {
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+/**
+ * Analytic value noise + exact spatial derivatives vec3(val, d/dx, d/dz) in a single lookup.
+ */
+vec3 noise2Grad(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  vec2 du = 6.0 * f * (1.0 - f);
+  float a = hash12(i);
+  float b = hash12(i + vec2(1.0, 0.0));
+  float c = hash12(i + vec2(0.0, 1.0));
+  float d = hash12(i + vec2(1.0, 1.0));
+  float k0 = a;
+  float k1 = b - a;
+  float k2 = c - a;
+  float k3 = a - b - c + d;
+  return vec3(
+    k0 + k1 * u.x + k2 * u.y + k3 * u.x * u.y,
+    du.x * (k1 + k3 * u.y),
+    du.y * (k2 + k3 * u.x)
+  );
+}
+
 float fbm2(vec2 p) {
   float v = 0.0;
   float amp = 0.5;

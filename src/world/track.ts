@@ -236,10 +236,10 @@ export class TrackTerrainMesh {
   public readonly mesh: THREE.Mesh;
   public readonly geometry: THREE.BufferGeometry;
 
-  private readonly cols = 84;
-  private readonly rows = 128;
-  private readonly stepZ = 2.6; // ~330m continuous visibility
-  private readonly behindRows = 12; // ~31m behind camera
+  private readonly cols = 64;
+  private readonly rows = 96;
+  private readonly stepZ = 3.0; // ~288m continuous visibility
+  private readonly behindRows = 10; // ~30m behind camera
 
   private readonly posAttr: THREE.BufferAttribute;
   private readonly normAttr: THREE.BufferAttribute;

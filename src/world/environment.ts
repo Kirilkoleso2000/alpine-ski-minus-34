@@ -15,9 +15,9 @@ const ENV_CHUNK_LEN = 48; // meters per instanced environment chunk
 const CHUNKS_BEHIND = 1;
 const CHUNKS_AHEAD = 6; // ~290m visible instanced forest & props
 
-const MAX_SPRUCES = 820;
-const MAX_ROCKS = 140;
-const MAX_AO = 1020;
+const MAX_SPRUCES = 480;
+const MAX_ROCKS = 110;
+const MAX_AO = 680;
 const MAX_POLES = 180;
 const MAX_PYLONS = 16;
 const MAX_KICKERS = 6;
@@ -67,11 +67,11 @@ function buildSpruceGeometry(): THREE.BufferGeometry {
 
   // 2. Five asymmetric drooping conifer bough tiers + spire crown
   const tiers = [
-    { baseY: 1.5, crownY: 4.3, radius: 2.35, droop: 0.72, lobes: 9, twist: 0.1 },
-    { baseY: 3.1, crownY: 5.9, radius: 1.98, droop: 0.62, lobes: 8, twist: 0.65 },
-    { baseY: 4.8, crownY: 7.4, radius: 1.56, droop: 0.50, lobes: 8, twist: 1.28 },
-    { baseY: 6.4, crownY: 8.8, radius: 1.12, droop: 0.38, lobes: 7, twist: 2.05 },
-    { baseY: 7.9, crownY: 10.6, radius: 0.66, droop: 0.24, lobes: 6, twist: 2.8 },
+    { baseY: 1.5, crownY: 4.3, radius: 2.35, droop: 0.72, lobes: 7, twist: 0.1 },
+    { baseY: 3.1, crownY: 5.9, radius: 1.98, droop: 0.62, lobes: 6, twist: 0.65 },
+    { baseY: 4.8, crownY: 7.4, radius: 1.56, droop: 0.50, lobes: 6, twist: 1.28 },
+    { baseY: 6.4, crownY: 8.8, radius: 1.12, droop: 0.38, lobes: 5, twist: 2.05 },
+    { baseY: 7.9, crownY: 10.6, radius: 0.66, droop: 0.24, lobes: 5, twist: 2.8 },
   ];
 
   const rng = new SeededRng(91337);
@@ -638,7 +638,7 @@ export class AlpineEnvironment {
       }
 
       // Dense Boreal Spruce Forest lining both valley flanks + thrilling trackside glade trees
-      const treesPerChunk = 88;
+      const treesPerChunk = 56;
       for (let i = 0; i < treesPerChunk && spruceCount < MAX_SPRUCES; i++) {
         const tz = zStart - rng.range(0, ENV_CHUNK_LEN);
         if (tz > 14) continue;

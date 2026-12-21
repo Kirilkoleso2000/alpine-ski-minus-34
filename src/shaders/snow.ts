@@ -14,7 +14,8 @@ import { ALPINE_COMMON_GLSL } from './atmosphereGlsl';
 export function createAlpineSnowMaterial(
   atmo: AtmosphereUniforms,
   trailA: THREE.Vector4[],
-  trailB: THREE.Vector4[]
+  trailB: THREE.Vector4[],
+  trailBounds: THREE.Vector4
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -34,6 +35,7 @@ export function createAlpineSnowMaterial(
       uDiamondDust: atmo.uDiamondDust,
       uTrailA: { value: trailA },
       uTrailB: { value: trailB },
+      uTrailBounds: { value: trailBounds },
     },
     vertexShader: /* glsl */ `
       attribute float aGroom;
@@ -73,6 +75,7 @@ export function createAlpineSnowMaterial(
 
       uniform vec4 uTrailA[TRAIL_COUNT];
       uniform vec4 uTrailB[TRAIL_COUNT];
+      uniform vec4 uTrailBounds; // minX, maxX, minZ, maxZ
 
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
@@ -87,19 +90,17 @@ export function createAlpineSnowMaterial(
       float evalCrystalSparkle(vec2 xz, vec3 baseN, vec3 H, float freq) {
         vec2 cell = floor(xz * freq);
         vec3 rnd = hash32(cell + vec2(freq * 3.17, freq * 1.91));
-        // Random ice crystal micro-facet tilted around surface normal
         vec3 microN = normalize(baseN + (rnd - 0.5) * 0.72);
         float ndh = max(dot(microN, H), 0.0);
-        // Very sharp lobe so only aligned individual crystals flash brilliantly
         float glint = pow(ndh, 190.0);
-        // Gate sparse crystal density so sparkles look like crisp diamonds, not noisy static
         float crystalGate = smoothstep(0.56, 0.95, rnd.z);
         return glint * crystalGate;
       }
 
       void main() {
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        float camDist = length(cameraPosition - vWorldPos);
+        vec3 relCam = cameraPosition - vWorldPos;
+        float camDist = length(relCam);
+        vec3 V = relCam / max(camDist, 0.0001);
         vec3 N = normalize(vWorldNormal);
 
         // Local curve-aligned orthonormal basis on the snow surface
@@ -107,53 +108,50 @@ export function createAlpineSnowMaterial(
         vec2 rightXZ = vec2(-tanXZ.y, tanXZ.x); // Perpendicular across the piste
 
         float acrossCoord = dot(vWorldPos.xz, rightXZ);
-        float alongCoord = dot(vWorldPos.xz, tanXZ);
 
         // 1. PROCEDURAL MICRO-RELIEF NORMALS: Corduroy snowcat ribs vs Deep powder pillows
-        // Fade ultra-high-frequency corduroy gently with distance to avoid aliasing shimmer
-        float cordFade = 1.0 - smoothstep(26.0, 95.0, camDist);
+        // Analytic noise gradients (3x noise2Grad total instead of 12 finite-diff noise calls!)
+        float cordFade = 1.0 - smoothstep(26.0, 92.0, camDist);
         float cordPhase = acrossCoord * 19.5;
-        // Sharp snowcat ridge derivative + fine secondary micro-groove
         float cordDeriv = (cos(cordPhase) * 0.145 + cos(cordPhase * 2.0 + 0.4) * 0.045) * cordFade;
-        // Subtle snowcat tiller seam variation every ~4.5m across piste
         float tillerSeam = sin(acrossCoord * 1.45) * 0.025 * cordFade;
 
-        // Multi-layered deep powder pillows & wind-sculpted sastrugi outside groomed zone
-        float n0 = fbm2(vWorldPos.xz * 0.38);
-        float nX = fbm2((vWorldPos.xz + vec2(0.28, 0.0)) * 0.38);
-        float nZ = fbm2((vWorldPos.xz + vec2(0.0, 0.28)) * 0.38);
-        vec2 powderGrad = vec2(nX - n0, nZ - n0) * 1.65;
-
-        // Fine grainy snow micro-bump everywhere close to camera
-        float fineFade = 1.0 - smoothstep(10.0, 48.0, camDist);
-        float fn0 = valueNoise2(vWorldPos.xz * 3.8);
-        float fnX = valueNoise2((vWorldPos.xz + vec2(0.09, 0.0)) * 3.8);
-        float fnZ = valueNoise2((vWorldPos.xz + vec2(0.0, 0.09)) * 3.8);
-        vec2 fineGrad = vec2(fnX - fn0, fnZ - fn0) * 0.38 * fineFade;
-
         float groom = clamp(vGroom, 0.0, 1.0);
+        vec3 pow1 = noise2Grad(vWorldPos.xz * 0.34);
+        vec3 pow2 = noise2Grad(vWorldPos.xz * 0.78 + vec2(11.3, 27.1));
+        float n0 = pow1.x * 0.68 + pow2.x * 0.32;
+        vec2 powderGrad = (pow1.yz * 0.34 * 0.68 + pow2.yz * 0.78 * 0.32) * 0.85;
+
+        float fineFade = 1.0 - smoothstep(10.0, 44.0, camDist);
+        vec2 fineGrad = vec2(0.0);
+        if (fineFade > 0.01) {
+          fineGrad = noise2Grad(vWorldPos.xz * 3.6).yz * 0.22 * fineFade;
+        }
+
         vec3 cordPerturb = vec3(rightXZ.x, 0.0, rightXZ.y) * (cordDeriv + tillerSeam);
         vec3 powderPerturb = vec3(powderGrad.x, 0.0, powderGrad.y) * (1.0 - groom * 0.85);
         vec3 finePerturb = vec3(fineGrad.x, 0.0, fineGrad.y);
 
         N = normalize(N + cordPerturb * groom + powderPerturb + finePerturb);
 
-        // 2. LIVE SKI-EDGE CARVING TRAIL RING BUFFER (twin depressed dark grooves + lip normals)
+        // 2. LIVE SKI-EDGE CARVING TRAIL RING BUFFER (AABB early-reject skips 95%+ of screen pixels!)
         float trailDepression = 0.0;
         vec2 trailLipGrad = vec2(0.0);
-        if (camDist < 68.0) {
-          vec2 p = vWorldPos.xz;
+        vec2 p = vWorldPos.xz;
+        if (
+          camDist < 42.0 &&
+          p.x >= uTrailBounds.x && p.x <= uTrailBounds.y &&
+          p.y >= uTrailBounds.z && p.y <= uTrailBounds.w
+        ) {
           for (int i = 0; i < TRAIL_COUNT; i++) {
             vec4 b = uTrailB[i];
             if (b.z < 0.5) continue;
             vec4 a = uTrailA[i];
-            // Fast bounding reject around midpoint
             vec2 mid = 0.5 * (a.xy + a.zw);
             vec2 dMid = p - mid;
-            if (dot(dMid, dMid) > 2.2) continue;
+            if (dot(dMid, dMid) > 2.1) continue;
 
             float w = b.y;
-            // Distance to left ski rail and right ski rail
             vec2 dL = p - a.xy;
             vec2 dR = p - a.zw;
             float distL = length(dL);
@@ -165,7 +163,6 @@ export function createAlpineSnowMaterial(
 
             if (hit > trailDepression) {
               trailDepression = hit;
-              // Compute raised snow bank normal push at groove edge
               vec2 gradDir = distL < distR ? dL / max(distL, 0.01) : dR / max(distR, 0.01);
               float edgeBand = smoothstep(w * 0.25, w * 0.75, min(distL, distR)) *
                                (1.0 - smoothstep(w * 0.75, w * 1.35, min(distL, distR)));

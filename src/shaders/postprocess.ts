@@ -43,9 +43,15 @@ export class AlpinePostProcessor {
   constructor(renderer: THREE.WebGLRenderer, width: number, height: number) {
     this.renderer = renderer;
 
-    const maxSamples = renderer.capabilities.isWebGL2
-      ? Math.min(4, renderer.capabilities.maxSamples || 0)
-      : 0;
+    const gl = renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const rendererStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+    const isSoftwareGpu = /swiftshader|llvmpipe|software/i.test(rendererStr);
+
+    const maxSamples =
+      renderer.capabilities.isWebGL2 && !isSoftwareGpu
+        ? Math.min(2, renderer.capabilities.maxSamples || 0)
+        : 0;
 
     this.sceneTarget = new THREE.WebGLRenderTarget(width, height, {
       type: THREE.HalfFloatType,

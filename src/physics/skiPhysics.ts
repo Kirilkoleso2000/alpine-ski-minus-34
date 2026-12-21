@@ -8,7 +8,7 @@ import {
 } from '../core/types';
 import { AlpineTrack } from '../world/track';
 
-export const TRAIL_BUFFER_SIZE = 48;
+export const TRAIL_BUFFER_SIZE = 32;
 
 export interface NearMissEvent {
   side: number; // -1 obstacle on left, +1 obstacle on right
@@ -59,11 +59,12 @@ export class SkiPhysics {
   public crashed = false;
   public nearMissBoost = 0;
 
-  // Trail ring buffer for live GLSL snow carving tracks (48 paired Vector4s, zero per-frame allocs)
+  // Trail ring buffer for live GLSL snow carving tracks (32 paired Vector4s, zero per-frame allocs)
   // trailA: (leftX, leftZ, rightX, rightZ)
   // trailB: (depth 0..1, width m, age/active 0..1, 0)
   public readonly trailA: THREE.Vector4[] = [];
   public readonly trailB: THREE.Vector4[] = [];
+  public readonly trailBounds = new THREE.Vector4(1e6, -1e6, 1e6, -1e6); // minX, maxX, minZ, maxZ
   public trailHead = 0;
 
   // Pre-allocated events & scratch vectors
@@ -123,6 +124,7 @@ export class SkiPhysics {
     this.lastTrailX = this.x;
     this.lastTrailZ = this.z;
     this.trailHead = 0;
+    this.trailBounds.set(1e6, -1e6, 1e6, -1e6);
     for (let i = 0; i < TRAIL_BUFFER_SIZE; i++) {
       this.trailA[i].set(0, 99999, 0, 99999);
       this.trailB[i].set(0, 0.2, 0, 0);
@@ -392,6 +394,26 @@ export class SkiPhysics {
     this.trailA[this.trailHead].set(leftX, leftZ, rX, rZ);
     this.trailB[this.trailHead].set(depth, width, 1.0, 0.0);
     this.trailHead = (this.trailHead + 1) % TRAIL_BUFFER_SIZE;
+
+    // Recompute tight XZ AABB across active trail entries (~32 iterations, zero allocations)
+    let minX = 1e6;
+    let maxX = -1e6;
+    let minZ = 1e6;
+    let maxZ = -1e6;
+    for (let i = 0; i < TRAIL_BUFFER_SIZE; i++) {
+      if (this.trailB[i].z < 0.5) continue;
+      const a = this.trailA[i];
+      const pad = this.trailB[i].y * 1.4;
+      const lx = Math.min(a.x, a.z) - pad;
+      const hx = Math.max(a.x, a.z) + pad;
+      const lz = Math.min(a.y, a.w) - pad;
+      const hz = Math.max(a.y, a.w) + pad;
+      if (lx < minX) minX = lx;
+      if (hx > maxX) maxX = hx;
+      if (lz < minZ) minZ = lz;
+      if (hz > maxZ) maxZ = hz;
+    }
+    this.trailBounds.set(minX, maxX, minZ, maxZ);
   }
 
   private checkObstacles(
