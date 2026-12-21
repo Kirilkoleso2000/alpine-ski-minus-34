@@ -55,8 +55,11 @@ export class AlpineSkiGame {
   private settings: GameSettings = {
     focalMm: 18,
     distortion: 0.55,
+    bloom: 0.78,
+    filmGrain: 0.32,
     volume: 0.72,
     gogglesEnabled: true,
+    quality: 'high',
     weather: 'alpenglow',
   };
 
@@ -66,11 +69,13 @@ export class AlpineSkiGame {
     speedKmh: 0,
     nearMissFlash: 0,
     distortion: 0.55,
+    bloomScale: 0.78,
+    filmGrain: 0.32,
     gogglesEnabled: true,
     goggleFrost: 0,
-    bloomStrength: 0.52,
-    bloomThreshold: 1.08,
-    exposure: 1.06,
+    bloomStrength: 0.48,
+    bloomThreshold: 1.16,
+    exposure: 1.02,
     gradeTint: new THREE.Color(1, 1, 1),
   };
 
@@ -298,12 +303,26 @@ export class AlpineSkiGame {
       this.atmosphere.setPreset(patch.weather, false);
       this.hud.syncWeatherUI(patch.weather);
     }
+    if (patch.quality !== undefined) {
+      this.applyQuality(patch.quality);
+    }
+  }
+
+  private applyQuality(quality: 'high' | 'medium'): void {
+    this.postProcessor.setQuality(quality);
+    this.environment.setQuality(quality, this.track, this.helmetCam.camera.position.z);
+    this.handleResize();
   }
 
   private handleResize(): void {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const qualityCap = this.settings.quality === 'high' ? 1.5 : 1.0;
+    const gl = this.renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const gpuStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+    const swCap = /swiftshader|llvmpipe|software/i.test(gpuStr) ? 1.0 : qualityCap;
+    const dpr = Math.min(window.devicePixelRatio || 1, swCap);
 
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
@@ -360,6 +379,8 @@ export class AlpineSkiGame {
     this.postState.speedKmh = this.state === 'playing' ? this.physics.speedKmh : 20;
     this.postState.nearMissFlash = this.nearMissFlash;
     this.postState.distortion = this.settings.distortion;
+    this.postState.bloomScale = this.settings.bloom;
+    this.postState.filmGrain = this.settings.filmGrain;
     this.postState.gogglesEnabled = this.settings.gogglesEnabled && this.state !== 'menu';
     this.postState.goggleFrost = this.goggleFrost;
     this.postState.bloomStrength = this.atmosphere.currentBloomStrength;

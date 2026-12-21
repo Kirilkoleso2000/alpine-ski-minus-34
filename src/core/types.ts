@@ -4,11 +4,16 @@ export type GameMode = 'sprint' | 'endless';
 
 export type GameState = 'menu' | 'playing' | 'paused' | 'finished' | 'crashed';
 
+export type GraphicsQuality = 'high' | 'medium';
+
 export interface GameSettings {
-  focalMm: number; // 14 .. 28 mm (default 18mm base)
-  distortion: number; // 0 .. 1 (GoPro barrel distortion strength)
+  focalMm: number; // 15 .. 20 mm (default 18mm base -> widens dynamically to 15mm with speed)
+  distortion: number; // 0 .. 1 (GoPro Brown-Conrady barrel distortion strength)
+  bloom: number; // 0 .. 1 (selective HDR bloom multiplier)
+  filmGrain: number; // 0 .. 1 (dynamic cinema film grain strength)
   volume: number; // 0 .. 1 master Web Audio gain
   gogglesEnabled: boolean; // Toggleable ski goggles overlay
+  quality: GraphicsQuality; // High / Medium graphics quality toggle
   weather: WeatherPresetId;
 }
 
