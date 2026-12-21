@@ -311,6 +311,7 @@ export class AlpineSkiGame {
   private applyQuality(quality: 'high' | 'medium'): void {
     this.postProcessor.setQuality(quality);
     this.environment.setQuality(quality, this.track, this.helmetCam.camera.position.z);
+    this.particles.setQuality(quality);
     this.handleResize();
   }
 

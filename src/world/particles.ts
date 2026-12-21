@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import { GraphicsQuality } from '../core/types';
 import { SkiPhysics } from '../physics/skiPhysics';
 import { ALPINE_COMMON_GLSL } from '../shaders/atmosphereGlsl';
 import { AtmosphereUniforms } from './atmosphere';
 
-const POWDER_COUNT = 280;
-const SNOW_VOLUME_COUNT = 950;
+const POWDER_COUNT = 300;
+const SNOW_VOLUME_COUNT = 1200;
+const SNOW_VOLUME_MED = 680;
 const SNOW_BOX_HALF_X = 28;
 const SNOW_BOX_HALF_Y = 14;
 const SNOW_BOX_HALF_Z = 34;
@@ -12,8 +14,9 @@ const SNOW_BOX_HALF_Z = 34;
 /**
  * Dual-layer HDR snow particle system (zero per-frame heap allocations):
  * 1. Backlit carving & hockey-stop powder spray plumes erupting from ski edges,
- *    lit by strong Mie solar backlighting or the night helmet SpotLight.
- * 2. 3D-wrapped ambient alpine snowfall & −34° shimmering airborne diamond ice dust.
+ *    lit by Henyey-Greenstein Mie solar backlighting or the dual-zone Night helmet SpotLight.
+ * 2. 3D-wrapped ambient snowfall, glittering −34° airborne diamond ice dust,
+ *    and brightly illuminated snow streaks rushing directly through the Night headlamp beam.
  */
 export class AlpineParticles {
   public readonly group = new THREE.Group();
@@ -35,6 +38,8 @@ export class AlpineParticles {
   private readonly airPositions = new Float32Array(SNOW_VOLUME_COUNT * 3);
   private readonly airSeeds = new Float32Array(SNOW_VOLUME_COUNT);
   private readonly airPosAttr: THREE.BufferAttribute;
+  private readonly airPoints: THREE.Points;
+  private activeAirCount = SNOW_VOLUME_COUNT;
 
   constructor(atmo: AtmosphereUniforms) {
     // 1. Backlit Carving Powder Plumes
@@ -73,7 +78,7 @@ export class AlpineParticles {
           vec4 worldPos = modelMatrix * vec4(position, 1.0);
           vWorldPos = worldPos.xyz;
           vec4 mvPos = viewMatrix * worldPos;
-          gl_PointSize = clamp(aSize * (420.0 / max(-mvPos.z, 0.8)), 2.0, 140.0);
+          gl_PointSize = clamp(aSize * (440.0 / max(-mvPos.z, 0.8)), 2.0, 148.0);
           gl_Position = projectionMatrix * mvPos;
         }
       `,
@@ -97,24 +102,23 @@ export class AlpineParticles {
           float r2 = dot(p, p);
           if (r2 > 0.25) discard;
 
-          // Soft billowy snow-cloud alpha
-          float soft = pow(1.0 - r2 * 4.0, 1.85);
+          float soft = pow(1.0 - r2 * 4.0, 1.9);
           vec3 V = normalize(vWorldPos - cameraPosition);
           vec3 L = normalize(uSunDir);
 
-          // Strong backlit Mie forward-scattering so flying snow glows golden-white against sun!
-          float backlit = pow(max(dot(V, L), 0.0), 3.0);
-          vec3 col = uSkyShadowColor * 0.72 + uSunColor * 0.58 + uSunMieColor * backlit * 1.15;
+          // Strong Henyey-Greenstein backlit Mie scattering so flying powder glows golden against sun!
+          float backlit = clamp(miePhase(dot(V, L), 0.65) * 1.4, 0.0, 1.8);
+          vec3 col = uSkyShadowColor * 0.65 + uSunColor * 0.48 + uSunMieColor * backlit * 0.95;
 
-          // Night headlamp bursts snow spray into bright ice clouds!
+          // Blazing night headlamp illumination on erupting snow clouds!
           float lampMask = 0.0;
           vec3 toLamp = vec3(0.0, 1.0, 0.0);
           vec3 lampLight = evalHeadlamp(
             vWorldPos, -V, uHeadlampPos, uHeadlampDir, uHeadlampIntensity, lampMask, toLamp
           );
-          col += lampLight * 0.95;
+          col += lampLight * 1.25;
 
-          gl_FragColor = vec4(col, soft * vAlpha * 0.62);
+          gl_FragColor = vec4(col, soft * vAlpha * 0.64);
         }
       `,
     });
@@ -122,7 +126,7 @@ export class AlpineParticles {
     const sprayPoints = new THREE.Points(sprayGeo, sprayMat);
     sprayPoints.frustumCulled = false;
 
-    // 2. Ambient Snowfall & −34° Shimmering Airborne Diamond Dust
+    // 2. Ambient Snowfall, Glittering −34° Airborne Diamond Dust & Night Beam Flakes
     for (let i = 0; i < SNOW_VOLUME_COUNT; i++) {
       this.airPositions[i * 3] = (Math.random() * 2 - 1) * SNOW_BOX_HALF_X;
       this.airPositions[i * 3 + 1] = (Math.random() * 2 - 1) * SNOW_BOX_HALF_Y;
@@ -145,6 +149,7 @@ export class AlpineParticles {
         uSunDir: atmo.uSunDir,
         uSunColor: atmo.uSunColor,
         uSkyShadowColor: atmo.uSkyShadowColor,
+        uSunMieColor: atmo.uSunMieColor,
         uDiamondDust: atmo.uDiamondDust,
         uHeadlampPos: atmo.uHeadlampPos,
         uHeadlampDir: atmo.uHeadlampDir,
@@ -154,6 +159,7 @@ export class AlpineParticles {
         attribute float aSeed;
         uniform float uTime;
         uniform float uDiamondDust;
+        uniform float uHeadlampIntensity;
         varying float vSeed;
         varying vec3 vWorldPos;
         varying float vDist;
@@ -164,8 +170,8 @@ export class AlpineParticles {
           vWorldPos = worldPos.xyz;
           vec4 mvPos = viewMatrix * worldPos;
           vDist = -mvPos.z;
-          float baseSize = mix(1.8, 3.6, aSeed) * mix(0.85, 1.35, uDiamondDust);
-          gl_PointSize = clamp(baseSize * (16.0 / max(vDist, 1.2)), 1.2, 8.5);
+          float baseSize = mix(2.0, 4.4, aSeed) * mix(0.85, 1.45, max(uDiamondDust, uHeadlampIntensity * 0.9));
+          gl_PointSize = clamp(baseSize * (18.0 / max(vDist, 1.0)), 1.5, 10.5);
           gl_Position = projectionMatrix * mvPos;
         }
       `,
@@ -174,6 +180,7 @@ export class AlpineParticles {
         uniform vec3 uSunDir;
         uniform vec3 uSunColor;
         uniform vec3 uSkyShadowColor;
+        uniform vec3 uSunMieColor;
         uniform float uDiamondDust;
         uniform vec3 uHeadlampPos;
         uniform vec3 uHeadlampDir;
@@ -189,35 +196,48 @@ export class AlpineParticles {
           vec2 p = gl_PointCoord - 0.5;
           float r2 = dot(p, p);
           if (r2 > 0.25) discard;
-          float soft = pow(1.0 - r2 * 4.0, 2.0);
 
-          // Fade right near camera lens and far at box edges
-          float distFade = smoothstep(1.2, 4.0, vDist) * (1.0 - smoothstep(20.0, 32.0, vDist));
+          // Crisp diamond crystal core + soft outer glow
+          float soft = pow(1.0 - r2 * 4.0, 1.85);
+          float core = smoothstep(0.06, 0.008, r2);
+          float distFade = smoothstep(1.0, 3.6, vDist) * (1.0 - smoothstep(22.0, 34.0, vDist));
 
-          // Shimmering diamond ice-crystal twinkle in -34° frost
-          float twinkle = pow(0.5 + 0.5 * sin(uTime * (6.0 + vSeed * 9.0) + vSeed * 62.8), 4.0);
-          float dustBoost = 1.0 + uDiamondDust * (0.8 + twinkle * 3.8);
+          // Vivid shimmering −34° airborne diamond ice crystals catching solar forward scatter!
+          vec3 V = normalize(vWorldPos - cameraPosition);
+          vec3 L = normalize(uSunDir);
+          float sunAlign = pow(max(dot(V, L), 0.0), 3.0);
+          float twinkle = pow(0.5 + 0.5 * sin(uTime * (7.0 + vSeed * 11.0) + vSeed * 62.8), 5.0);
+          float crystalGlint = twinkle * uDiamondDust * (1.4 + sunAlign * 3.5);
 
-          vec3 col = (uSkyShadowColor * 0.45 + uSunColor * 0.52) * dustBoost;
+          vec3 baseCol = uSkyShadowColor * 0.42 + uSunColor * 0.56 + uSunMieColor * sunAlign * 0.65;
+          vec3 col = baseCol * (0.85 + crystalGlint * 2.2) + vec3(1.1, 1.25, 1.5) * core * crystalGlint * 2.6;
 
-          // Bright snow streaks illuminating inside Night headlamp beam!
+          // Intense luminous snowflakes lighting up directly inside the Night headlamp cone!
           float lampMask = 0.0;
           vec3 toLamp = vec3(0.0, 1.0, 0.0);
           vec3 lampLight = evalHeadlamp(
             vWorldPos, vec3(0.0, 1.0, 0.0), uHeadlampPos, uHeadlampDir, uHeadlampIntensity, lampMask, toLamp
           );
-          col += lampLight * (1.1 + twinkle * 1.4);
+          col += lampLight * (2.6 + twinkle * 2.8);
 
-          float alpha = soft * distFade * (0.28 + uDiamondDust * 0.45 + lampMask * 0.85);
-          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
+          // Outside the headlamp beam at night, keep snowflakes very faint so beam contrast pops dramatically!
+          float nightDim = mix(1.0, 0.16, uHeadlampIntensity);
+          float alpha = (soft * 0.72 + core * 0.35) * distFade *
+            (0.24 * nightDim + uDiamondDust * 0.42 * nightDim + lampMask * 1.45);
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.96));
         }
       `,
     });
 
-    const airPoints = new THREE.Points(airGeo, airMat);
-    airPoints.frustumCulled = false;
+    this.airPoints = new THREE.Points(airGeo, airMat);
+    this.airPoints.frustumCulled = false;
 
-    this.group.add(sprayPoints, airPoints);
+    this.group.add(sprayPoints, this.airPoints);
+  }
+
+  public setQuality(quality: GraphicsQuality): void {
+    this.activeAirCount = quality === 'high' ? SNOW_VOLUME_COUNT : SNOW_VOLUME_MED;
+    this.airPoints.geometry.setDrawRange(0, this.activeAirCount);
   }
 
   public reset(camX: number, camY: number, camZ: number): void {
@@ -244,16 +264,15 @@ export class AlpineParticles {
     camY: number,
     camZ: number
   ): void {
-    // 1. Emit new carving / hockey-stop powder plumes from outside ski edge
+    // 1. Emit carving / hockey-stop powder plumes from outside ski edge
     if (!physics.isAirborne && physics.sprayIntensity > 0.14 && physics.speed > 5.0) {
-      const rate = physics.sprayIntensity * 145.0; // particles/sec
+      const rate = physics.sprayIntensity * 155.0;
       this.emitAccum += rate * dt;
 
       const rightX = Math.cos(physics.yaw);
       const rightZ = -Math.sin(physics.yaw);
       const fwdX = -Math.sin(physics.yaw);
       const fwdZ = -Math.cos(physics.yaw);
-      // Throw snow outward opposite to lean direction (or sideways on hockey stop)
       const sprayDir = physics.edgeAngle >= 0 ? -1 : 1;
 
       while (this.emitAccum >= 1.0) {
@@ -269,7 +288,7 @@ export class AlpineParticles {
         this.sprayPositions[p3 + 2] = physics.z + rightZ * sideOffset - fwdZ * backOffset;
 
         const outSpeed = (2.6 + Math.random() * 4.2) * (0.6 + physics.sprayIntensity * 0.75);
-        const upSpeed = 1.6 + Math.random() * 3.1 * (0.6 + physics.sprayIntensity * 0.6);
+        const upSpeed = 1.6 + Math.random() * 3.2 * (0.6 + physics.sprayIntensity * 0.6);
         this.sprayVelocities[p3] =
           physics.vx * 0.48 + rightX * sprayDir * outSpeed + (Math.random() - 0.5) * 1.4;
         this.sprayVelocities[p3 + 1] = upSpeed;
@@ -277,12 +296,11 @@ export class AlpineParticles {
           physics.vz * 0.48 + rightZ * sprayDir * outSpeed + (Math.random() - 0.5) * 1.4;
 
         this.sprayAges[idx] = 0;
-        this.sprayLifes[idx] = 0.42 + Math.random() * 0.46;
-        this.spraySizes[idx] = 0.34 + Math.random() * 0.52 * (0.7 + physics.sprayIntensity * 0.6);
+        this.sprayLifes[idx] = 0.42 + Math.random() * 0.48;
+        this.spraySizes[idx] = 0.36 + Math.random() * 0.54 * (0.7 + physics.sprayIntensity * 0.6);
       }
     }
 
-    // Integrate active powder particles
     const drag = Math.exp(-2.8 * dt);
     for (let i = 0; i < POWDER_COUNT; i++) {
       const age = this.sprayAges[i] + dt;
@@ -303,7 +321,6 @@ export class AlpineParticles {
       this.sprayPositions[p3 + 2] += this.sprayVelocities[p3 + 2] * dt;
 
       const t = age / life;
-      // Billow slightly larger as plume expands & fades
       this.spraySizes[i] += dt * 0.65;
       this.sprayAlphas[i] = Math.sin(t * Math.PI) * (1.0 - t * 0.35);
     }
@@ -317,15 +334,14 @@ export class AlpineParticles {
     const boxH = SNOW_BOX_HALF_Y * 2;
     const boxD = SNOW_BOX_HALF_Z * 2;
 
-    for (let i = 0; i < SNOW_VOLUME_COUNT; i++) {
+    for (let i = 0; i < this.activeAirCount; i++) {
       const p3 = i * 3;
       const seed = this.airSeeds[i];
 
-      let x = this.airPositions[p3] + Math.sin(elapsed * 1.1 + seed * 19.0) * 0.75 * dt;
-      let y = this.airPositions[p3 + 1] - (1.2 + seed * 1.5) * dt;
-      let z = this.airPositions[p3 + 2] + Math.cos(elapsed * 0.9 + seed * 13.0) * 0.55 * dt;
+      const x = this.airPositions[p3] + Math.sin(elapsed * 1.1 + seed * 19.0) * 0.75 * dt;
+      const y = this.airPositions[p3 + 1] - (1.2 + seed * 1.5) * dt;
+      const z = this.airPositions[p3 + 2] + Math.cos(elapsed * 0.9 + seed * 13.0) * 0.55 * dt;
 
-      // Wrap relative to camera center
       let dx = x - camX;
       let dy = y - camY;
       let dz = z - camZ;

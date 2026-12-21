@@ -64,6 +64,8 @@ export class AlpineHud {
   // Live settings controls
   private focalValEl!: HTMLElement;
   private distValEl!: HTMLElement;
+  private bloomValEl!: HTMLElement;
+  private grainValEl!: HTMLElement;
   private volValEl!: HTMLElement;
   private gogglesToggleEl!: HTMLElement;
 
@@ -122,7 +124,7 @@ export class AlpineHud {
 
           <div class="hud-hints">
             <span>A/D Карвинг</span>
-            <span>W Группировка</span>
+            <span>W Разгон</span>
             <span>S Стоп</span>
             <span>Space Прыжок</span>
             <span>R Рестарт</span>
@@ -172,23 +174,41 @@ export class AlpineHud {
       <div class="overlay-backdrop hidden" id="overlay-pause">
         <div class="panel panel-pause ui-interactive">
           <div class="title-block">
-            <h1 style="font-size:26px">Пауза и оптика</h1>
+            <h1 style="font-size:24px">Пауза и оптика</h1>
           </div>
 
-          <div class="setting-row">
-            <div class="setting-head">
-              <span>Фокусное расстояние</span>
-              <span class="setting-val" id="val-focal">${settings.focalMm} мм</span>
+          <div class="optics-grid">
+            <div class="setting-row">
+              <div class="setting-head">
+                <span>Фокусное</span>
+                <span class="setting-val" id="val-focal">${settings.focalMm.toFixed(1)} мм</span>
+              </div>
+              <input type="range" id="slider-focal" min="15" max="20" step="0.5" value="${settings.focalMm}" />
             </div>
-            <input type="range" id="slider-focal" min="14" max="28" step="1" value="${settings.focalMm}" />
-          </div>
 
-          <div class="setting-row">
-            <div class="setting-head">
-              <span>Дисторсия объектива</span>
-              <span class="setting-val" id="val-dist">${Math.round(settings.distortion * 100)}%</span>
+            <div class="setting-row">
+              <div class="setting-head">
+                <span>Дисторсия</span>
+                <span class="setting-val" id="val-dist">${Math.round(settings.distortion * 100)}%</span>
+              </div>
+              <input type="range" id="slider-dist" min="0" max="100" step="1" value="${Math.round(settings.distortion * 100)}" />
             </div>
-            <input type="range" id="slider-dist" min="0" max="100" step="1" value="${Math.round(settings.distortion * 100)}" />
+
+            <div class="setting-row">
+              <div class="setting-head">
+                <span>Bloom</span>
+                <span class="setting-val" id="val-bloom">${Math.round(settings.bloom * 100)}%</span>
+              </div>
+              <input type="range" id="slider-bloom" min="0" max="100" step="1" value="${Math.round(settings.bloom * 100)}" />
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-head">
+                <span>Зерно плёнки</span>
+                <span class="setting-val" id="val-grain">${Math.round(settings.filmGrain * 100)}%</span>
+              </div>
+              <input type="range" id="slider-grain" min="0" max="100" step="1" value="${Math.round(settings.filmGrain * 100)}" />
+            </div>
           </div>
 
           <div class="setting-row">
@@ -202,6 +222,14 @@ export class AlpineHud {
           <div class="toggle-row" id="row-goggles">
             <span>Горнолыжная маска и иней</span>
             <div class="toggle-switch ${settings.gogglesEnabled ? 'on' : ''}" id="toggle-goggles"></div>
+          </div>
+
+          <div class="seg-group">
+            <div class="seg-label">Качество графики</div>
+            <div class="seg-row" data-group="quality">
+              <button type="button" class="seg-btn ${settings.quality === 'high' ? 'active' : ''}" data-quality="high">High</button>
+              <button type="button" class="seg-btn ${settings.quality === 'medium' ? 'active' : ''}" data-quality="medium">Medium</button>
+            </div>
           </div>
 
           <div class="seg-group">
@@ -270,6 +298,8 @@ export class AlpineHud {
 
     this.focalValEl = this.root.querySelector('#val-focal')!;
     this.distValEl = this.root.querySelector('#val-dist')!;
+    this.bloomValEl = this.root.querySelector('#val-bloom')!;
+    this.grainValEl = this.root.querySelector('#val-grain')!;
     this.volValEl = this.root.querySelector('#val-vol')!;
     this.gogglesToggleEl = this.root.querySelector('#toggle-goggles')!;
 
@@ -298,7 +328,7 @@ export class AlpineHud {
       this.callbacks.onTogglePause();
     });
 
-    // Mode segmented buttons (synced across menu and pause)
+    // Mode segmented buttons
     this.root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextMode = btn.dataset.mode as GameMode;
@@ -308,7 +338,7 @@ export class AlpineHud {
       });
     });
 
-    // Weather segmented buttons (synced across menu and pause)
+    // Weather segmented buttons
     this.root.querySelectorAll<HTMLButtonElement>('[data-weather]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const w = btn.dataset.weather as WeatherPresetId;
@@ -317,11 +347,22 @@ export class AlpineHud {
       });
     });
 
+    // Quality segmented buttons (High / Medium)
+    this.root.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const q = btn.dataset.quality as 'high' | 'medium';
+        this.root.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.quality === q);
+        });
+        this.callbacks.onSettingsChange({ quality: q });
+      });
+    });
+
     // Live Optics & Audio Sliders
     const focalSlider = this.root.querySelector('#slider-focal') as HTMLInputElement;
     focalSlider.addEventListener('input', () => {
       const mm = Number(focalSlider.value);
-      this.focalValEl.textContent = `${mm} мм`;
+      this.focalValEl.textContent = `${mm.toFixed(1)} мм`;
       this.callbacks.onSettingsChange({ focalMm: mm });
     });
 
@@ -330,6 +371,20 @@ export class AlpineHud {
       const pct = Number(distSlider.value);
       this.distValEl.textContent = `${pct}%`;
       this.callbacks.onSettingsChange({ distortion: pct / 100 });
+    });
+
+    const bloomSlider = this.root.querySelector('#slider-bloom') as HTMLInputElement;
+    bloomSlider.addEventListener('input', () => {
+      const pct = Number(bloomSlider.value);
+      this.bloomValEl.textContent = `${pct}%`;
+      this.callbacks.onSettingsChange({ bloom: pct / 100 });
+    });
+
+    const grainSlider = this.root.querySelector('#slider-grain') as HTMLInputElement;
+    grainSlider.addEventListener('input', () => {
+      const pct = Number(grainSlider.value);
+      this.grainValEl.textContent = `${pct}%`;
+      this.callbacks.onSettingsChange({ filmGrain: pct / 100 });
     });
 
     const volSlider = this.root.querySelector('#slider-vol') as HTMLInputElement;
