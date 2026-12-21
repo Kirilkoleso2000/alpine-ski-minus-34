@@ -1,0 +1,57 @@
+export type WeatherPresetId = 'alpenglow' | 'frost34' | 'night';
+
+export type GameMode = 'sprint' | 'endless';
+
+export type GameState = 'menu' | 'playing' | 'paused' | 'finished' | 'crashed';
+
+export interface GameSettings {
+  focalMm: number; // 14 .. 28 mm (default 18mm base)
+  distortion: number; // 0 .. 1 (GoPro barrel distortion strength)
+  volume: number; // 0 .. 1 master Web Audio gain
+  gogglesEnabled: boolean; // Toggleable ski goggles overlay
+  weather: WeatherPresetId;
+}
+
+export interface RunTelemetry {
+  speedKmh: number;
+  maxSpeedKmh: number;
+  elapsedSec: number;
+  distanceM: number;
+  targetDistanceM: number;
+  comboCount: number;
+  comboTimer: number;
+  nearMissTotal: number;
+  airtimeSec: number;
+  isAirborne: boolean;
+  groomFactor: number; // 1 = corduroy, 0 = deep powder
+  carveIntensity: number; // 0..1
+  brakeIntensity: number; // 0..1
+  ghostDeltaSec: number | null; // negative = ahead of ghost
+  bestSprintSec: number | null;
+}
+
+export interface ObstacleCollider {
+  id: number;
+  kind: 'tree' | 'rock' | 'pylon';
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  height: number;
+  nearMissed: boolean;
+}
+
+export interface KickerFeature {
+  id: number;
+  x: number;
+  z: number; // center Z of kicker
+  length: number;
+  width: number;
+  height: number;
+  yaw: number;
+}
+
+export const SPRINT_DISTANCE_M = 2500;
+export const SPRINT_SEED = 34025; // Deterministic seed for Sprint 2.5km
+export const NEAR_MISS_SPEED_KMH = 55;
+export const NEAR_MISS_DISTANCE_M = 1.6;

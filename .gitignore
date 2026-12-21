@@ -1,0 +1,11 @@
+# Project ignores
+node_modules/
+dist/
+.DS_Store
+*.log
+
+# Home-directory dotfiles & runtime directories (workspace is $HOME)
+.*
+!.gitignore
+agent/
+upload/
