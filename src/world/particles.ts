@@ -107,6 +107,8 @@ export class AlpineParticles {
         }
       `,
       fragmentShader: /* glsl */ `
+        ${ALPINE_COMMON_GLSL}
+
         uniform vec3 uSunDir;
         uniform vec3 uSunColor;
         uniform vec3 uSkyShadowColor;
@@ -119,8 +121,6 @@ export class AlpineParticles {
 
         varying float vAlpha;
         varying vec3 vWorldPos;
-
-        ${ALPINE_COMMON_GLSL}
 
         void main() {
           if (vAlpha <= 0.005) discard;
@@ -156,15 +156,15 @@ export class AlpineParticles {
     this.sprayPoints.frustumCulled = false;
 
     // ================= 2. 3D INSTANCED SNOW CHUNKS =================
-    const chunkGeo = new THREE.IcosahedronGeometry(0.088, 0);
-    // Slightly roughen chunk vertices once at startup for organic clumped snow geometry
+    const chunkGeo = new THREE.IcosahedronGeometry(0.056, 1);
+    // Slightly roughen chunk vertices once at startup for organic clumped snow clods
     const cPos = chunkGeo.attributes.position;
     for (let i = 0; i < cPos.count; i++) {
       const vx = cPos.getX(i);
       const vy = cPos.getY(i);
       const vz = cPos.getZ(i);
-      const n = 0.82 + 0.34 * Math.abs(Math.sin(vx * 37.1 + vy * 51.3 + vz * 29.7));
-      cPos.setXYZ(i, vx * n, vy * (n * 0.85), vz * n);
+      const n = 0.84 + 0.30 * Math.abs(Math.sin(vx * 43.1 + vy * 57.3 + vz * 31.7));
+      cPos.setXYZ(i, vx * n, vy * (n * 0.86), vz * n);
     }
     chunkGeo.computeVertexNormals();
 
@@ -196,6 +196,8 @@ export class AlpineParticles {
         }
       `,
       fragmentShader: /* glsl */ `
+        ${ALPINE_COMMON_GLSL}
+
         uniform vec3 uSunDir;
         uniform vec3 uSunColor;
         uniform vec3 uSkyShadowColor;
@@ -213,8 +215,6 @@ export class AlpineParticles {
 
         varying vec3 vWorldPos;
         varying vec3 vWorldNormal;
-
-        ${ALPINE_COMMON_GLSL}
 
         void main() {
           vec3 N = normalize(vWorldNormal);
@@ -303,6 +303,8 @@ export class AlpineParticles {
         }
       `,
       fragmentShader: /* glsl */ `
+        ${ALPINE_COMMON_GLSL}
+
         uniform float uTime;
         uniform vec3 uSunDir;
         uniform vec3 uSunColor;
@@ -318,8 +320,6 @@ export class AlpineParticles {
         varying float vSeed;
         varying vec3 vWorldPos;
         varying float vDist;
-
-        ${ALPINE_COMMON_GLSL}
 
         void main() {
           vec2 p = gl_PointCoord - 0.5;

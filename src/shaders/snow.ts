@@ -64,6 +64,7 @@ export function createAlpineSnowMaterial(
     `,
     fragmentShader: /* glsl */ `
       #define TRAIL_COUNT ${TRAIL_BUFFER_SIZE}
+      ${ALPINE_COMMON_GLSL}
 
       uniform float uTime;
       uniform vec3 uSunDir;
@@ -91,8 +92,6 @@ export function createAlpineSnowMaterial(
       varying float vGroom;
       varying float vIce;
       varying vec2 vTrackTangent;
-
-      ${ALPINE_COMMON_GLSL}
 
       float evalCrystalSparkle(vec2 xz, vec3 baseN, vec3 H, vec3 V, float freq, float pinRadius) {
         vec2 uv = xz * freq;

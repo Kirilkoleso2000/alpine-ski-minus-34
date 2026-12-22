@@ -80,7 +80,7 @@ export class InputController {
     this.boundTouchMove = (e: TouchEvent) => this.handleTouchMove(e);
     this.boundTouchEnd = (e: TouchEvent) => this.handleTouchEnd(e);
 
-    window.addEventListener('keydown', this.boundKeyDown);
+    window.addEventListener('keydown', this.boundKeyDown, true);
     window.addEventListener('keyup', this.boundKeyUp);
     window.addEventListener('blur', this.boundBlur);
 
@@ -145,9 +145,12 @@ export class InputController {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    const isEsc = e.code === 'Escape' || e.key === 'Escape';
+    const isPauseKey = isEsc || e.code === 'KeyP';
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
-      if (e.code === 'Escape') {
+      if (isEsc && !e.repeat) {
+        e.preventDefault();
         this.callbacks.onTogglePause();
       }
       return;
@@ -156,7 +159,9 @@ export class InputController {
     this.callbacks.onAnyInteraction();
 
     if (
+      isEsc ||
       e.code === 'Space' ||
+      e.key === ' ' ||
       e.code === 'ArrowUp' ||
       e.code === 'ArrowDown' ||
       e.code === 'ArrowLeft' ||
@@ -166,18 +171,20 @@ export class InputController {
     }
 
     if (!e.repeat) {
-      if (e.code === 'Space') {
+      if (e.code === 'Space' || e.key === ' ') {
         this.jumpQueued = true;
-      } else if (e.code === 'KeyR') {
+      } else if (e.code === 'KeyR' || e.key === 'r' || e.key === 'R') {
         this.callbacks.onRestart();
-      } else if (e.code === 'KeyL') {
+      } else if (e.code === 'KeyL' || e.key === 'l' || e.key === 'L') {
         this.callbacks.onCycleWeather();
-      } else if (e.code === 'Escape') {
+      } else if (isPauseKey) {
         this.callbacks.onTogglePause();
       }
     }
 
-    this.keys.add(e.code);
+    if (e.code) {
+      this.keys.add(e.code);
+    }
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
@@ -338,7 +345,7 @@ export class InputController {
   }
 
   public dispose(target: HTMLElement): void {
-    window.removeEventListener('keydown', this.boundKeyDown);
+    window.removeEventListener('keydown', this.boundKeyDown, true);
     window.removeEventListener('keyup', this.boundKeyUp);
     window.removeEventListener('blur', this.boundBlur);
     target.removeEventListener('touchstart', this.boundTouchStart);

@@ -9,7 +9,9 @@ import { MAX_ACTIVE_LAMPS } from '../core/types';
  * All world shaders output linear HDR color (tone-mapped once in post-processing).
  */
 export const ALPINE_COMMON_GLSL = /* glsl */ `
+#ifndef MAX_LAMPS
 #define MAX_LAMPS ${MAX_ACTIVE_LAMPS}
+#endif
 
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -57,13 +59,14 @@ vec3 noise2Grad(vec2 p) {
 vec3 fbm2Grad3(vec2 p) {
   vec3 n1 = noise2Grad(p);
   mat2 r = mat2(0.8, 0.6, -0.6, 0.8);
+  mat2 rt = mat2(0.8, -0.6, 0.6, 0.8);
   vec2 p2 = r * p * 2.04 + vec2(13.7, 29.1);
   vec3 n2 = noise2Grad(p2);
-  vec2 g2 = transpose(r) * n2.yz * 2.04;
+  vec2 g2 = rt * n2.yz * 2.04;
 
   vec2 p3 = r * p2 * 2.06 + vec2(31.3, 17.9);
   vec3 n3 = noise2Grad(p3);
-  vec2 g3 = transpose(r) * (transpose(r) * n3.yz) * (2.04 * 2.06);
+  vec2 g3 = rt * (rt * n3.yz) * (2.04 * 2.06);
 
   return vec3(
     n1.x * 0.56 + n2.x * 0.29 + n3.x * 0.15,
@@ -181,7 +184,7 @@ vec3 evalStreetLamps(
   if (lampCount < 0.5) return vec3(0.0);
 
   vec3 accum = vec3(0.0);
-  vec3 warmFlood = vec3(1.24, 0.90, 0.54) * 2.15;
+  vec3 warmFlood = vec3(1.42, 1.02, 0.58) * 2.55;
 
   for (int i = 0; i < MAX_LAMPS; i++) {
     vec4 lp = lamps[i];
@@ -189,8 +192,8 @@ vec3 evalStreetLamps(
 
     vec3 diff = worldPos - lp.xyz;
     float d2 = dot(diff, diff);
-    // Fast radial reject (~28m light reach per floodlight mast)
-    if (d2 > 784.0) continue;
+    // Fast radial reject (~30m light reach per floodlight mast)
+    if (d2 > 900.0) continue;
 
     float invD = inversesqrt(max(d2, 0.25));
     vec3 fragDir = diff * invD;
@@ -198,15 +201,15 @@ vec3 evalStreetLamps(
 
     // Downward stadium-floodlight cone aimed gently toward the slope
     float downCos = -fragDir.y;
-    float cone = smoothstep(0.14, 0.68, downCos);
+    float cone = smoothstep(0.12, 0.62, downCos);
     if (cone <= 0.002) continue;
 
     // Smooth inverse-square pool with soft outer edge cutoff
-    float atten = 1.0 / (1.0 + 0.0075 * d2);
-    float edgeFade = 1.0 - smoothstep(420.0, 784.0, d2);
+    float atten = 1.0 / (1.0 + 0.0065 * d2);
+    float edgeFade = 1.0 - smoothstep(460.0, 900.0, d2);
     float m = cone * atten * edgeFade * lp.w;
 
-    float ndl = clamp((dot(N, toBulb) + 0.22) / 1.22, 0.0, 1.0);
+    float ndl = clamp((dot(N, toBulb) + 0.24) / 1.24, 0.0, 1.0);
     accum += warmFlood * ndl * m;
 
     if (m > bestMask) {

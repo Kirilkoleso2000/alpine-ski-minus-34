@@ -76,6 +76,8 @@ export function createSpruceMaterial(atmo: AtmosphereUniforms): THREE.ShaderMate
       }
     `,
     fragmentShader: /* glsl */ `
+      ${ALPINE_COMMON_GLSL}
+
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform vec3 uSkyShadowColor;
@@ -97,8 +99,6 @@ export function createSpruceMaterial(atmo: AtmosphereUniforms): THREE.ShaderMate
       varying float vPartMask;
       varying float vOcclusion;
       varying float vLocalY;
-
-      ${ALPINE_COMMON_GLSL}
 
       void main() {
         vec3 N = normalize(vWorldNormal);
@@ -213,6 +213,8 @@ export function createAlpineRockMaterial(atmo: AtmosphereUniforms): THREE.Shader
       }
     `,
     fragmentShader: /* glsl */ `
+      ${ALPINE_COMMON_GLSL}
+
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform vec3 uSkyShadowColor;
@@ -231,8 +233,6 @@ export function createAlpineRockMaterial(atmo: AtmosphereUniforms): THREE.Shader
       varying vec3 vWorldNormal;
       varying vec3 vInstColor;
       varying float vLocalY;
-
-      ${ALPINE_COMMON_GLSL}
 
       void main() {
         vec3 N = normalize(vWorldNormal);
@@ -482,6 +482,8 @@ export function createAlpinePropMaterial(
       }
     `,
     fragmentShader: /* glsl */ `
+      ${ALPINE_COMMON_GLSL}
+
       uniform vec3 uBaseColor;
       uniform float uSnowTop;
       uniform float uEmissive;
@@ -504,8 +506,6 @@ export function createAlpinePropMaterial(
       varying vec3 vColor;
       varying vec2 vUv;
       varying float vEmissive;
-
-      ${ALPINE_COMMON_GLSL}
 
       void main() {
         vec3 N = normalize(vWorldNormal);

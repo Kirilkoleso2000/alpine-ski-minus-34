@@ -520,9 +520,15 @@ export class AlpinePostProcessor {
     this.compositeMat.uniforms.uAspect.value = w / h;
   }
 
+  public lastDrawCalls = 0;
+  public lastSceneDrawCalls = 0;
+
   public render(scene: THREE.Scene, camera: THREE.Camera, state: PostProcessState): void {
+    let totalCalls = 0;
     this.renderer.setRenderTarget(this.sceneTarget);
     this.renderer.render(scene, camera);
+    this.lastSceneDrawCalls = this.renderer.info.render.calls;
+    totalCalls += this.lastSceneDrawCalls;
 
     const effectiveBloom = state.bloomStrength * state.bloomScale;
 
@@ -532,28 +538,33 @@ export class AlpinePostProcessor {
       this.quadMesh.material = this.brightMat;
       this.renderer.setRenderTarget(this.brightTarget);
       this.renderer.render(this.quadScene, this.quadCamera);
+      totalCalls += this.renderer.info.render.calls;
 
       this.quadMesh.material = this.blurMat;
       this.blurMat.uniforms.tInput.value = this.brightTarget.texture;
       this.blurMat.uniforms.uDirection.value.set(this.texelSizeQ.x, 0);
       this.renderer.setRenderTarget(this.blurQ1);
       this.renderer.render(this.quadScene, this.quadCamera);
+      totalCalls += this.renderer.info.render.calls;
 
       this.blurMat.uniforms.tInput.value = this.blurQ1.texture;
       this.blurMat.uniforms.uDirection.value.set(0, this.texelSizeQ.y);
       this.renderer.setRenderTarget(this.blurQ2);
       this.renderer.render(this.quadScene, this.quadCamera);
+      totalCalls += this.renderer.info.render.calls;
 
       if (this.quality !== 'performance') {
         this.blurMat.uniforms.tInput.value = this.blurQ2.texture;
         this.blurMat.uniforms.uDirection.value.set(this.texelSizeE.x, 0);
         this.renderer.setRenderTarget(this.blurE1);
         this.renderer.render(this.quadScene, this.quadCamera);
+        totalCalls += this.renderer.info.render.calls;
 
         this.blurMat.uniforms.tInput.value = this.blurE1.texture;
         this.blurMat.uniforms.uDirection.value.set(0, this.texelSizeE.y);
         this.renderer.setRenderTarget(this.blurE2);
         this.renderer.render(this.quadScene, this.quadCamera);
+        totalCalls += this.renderer.info.render.calls;
       }
     }
 
@@ -580,6 +591,8 @@ export class AlpinePostProcessor {
     this.quadMesh.material = this.compositeMat;
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.quadScene, this.quadCamera);
+    totalCalls += this.renderer.info.render.calls;
+    this.lastDrawCalls = totalCalls;
   }
 
   public dispose(): void {

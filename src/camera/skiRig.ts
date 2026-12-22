@@ -132,69 +132,74 @@ export class FirstPersonSkiRig {
     this.rightSkiPivot.position.set(0.23, -1.12, -0.24);
     this.group.add(this.leftSkiPivot, this.rightSkiPivot);
 
-    // 2. Build Detailed Ski Poles + Wrist Straps + Anatomical Winter Gloves & Jacket Sleeve Cuffs
+    // 2. Build Sleek Carbon Ski Poles + Compact Anatomical Winter Gloves & Closed Jacket Cuffs
     const buildPoleAndHand = (side: -1 | 1): THREE.Group => {
       const pole = new THREE.Group();
 
-      // Tapered carbon shaft
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0082, 0.0056, 1.24, 10), poleShaftMat);
-      shaft.position.set(0, -0.52, 0);
+      // Tapered carbon shaft extending forward/downward into view
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0078, 0.0052, 1.28, 10), poleShaftMat);
+      shaft.position.set(0, -0.56, 0);
       pole.add(shaft);
 
       // Machined aluminum grip collar
-      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.0155, 0.0135, 0.022, 12), this.edgeMat);
-      collar.position.set(0, -0.012, 0);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.0135, 0.0115, 0.02, 12), this.edgeMat);
+      collar.position.set(0, -0.005, 0);
       pole.add(collar);
 
-      // Ergonomic contoured rubber grip with finger ridges
-      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0175, 0.0148, 0.175, 12), gripMat);
-      grip.position.set(0, 0.082, 0);
+      // Ergonomic contoured rubber grip
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0155, 0.0135, 0.16, 12), gripMat);
+      grip.position.set(0, 0.075, 0);
       pole.add(grip);
 
-      // Pommel cap with muted burnt-orange race ring
-      const pommel = new THREE.Mesh(new THREE.CylinderGeometry(0.0205, 0.018, 0.032, 12), accentMat);
-      pommel.position.set(0, 0.165, 0);
+      // Subtle dark-anodized pommel cap with thin burnt-orange accent ring
+      const pommel = new THREE.Mesh(new THREE.CylinderGeometry(0.0175, 0.016, 0.022, 12), gripMat);
+      pommel.position.set(0, 0.152, 0);
       pole.add(pommel);
 
-      // Curved nylon wrist-strap loop draping cleanly from pommel over glove wrist
-      const strap = new THREE.Mesh(new THREE.TorusGeometry(0.044, 0.0055, 6, 16, Math.PI * 1.35), gripMat);
-      strap.position.set(side * 0.022, 0.12, 0.03);
-      strap.rotation.set(0.3, side * 0.6, side * 0.25);
+      const pommelRing = new THREE.Mesh(new THREE.CylinderGeometry(0.0178, 0.0178, 0.007, 12), accentMat);
+      pommelRing.position.set(0, 0.142, 0);
+      pole.add(pommelRing);
+
+      // Compact nylon wrist-strap hugging closely around the back of the glove
+      const strap = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.004, 6, 14, Math.PI * 1.25), gripMat);
+      strap.position.set(side * 0.016, 0.095, 0.022);
+      strap.rotation.set(0.25, side * 0.55, side * 0.18);
       pole.add(strap);
 
-      // Powder snow-basket ring + spoke ring + carbide tip
-      const basketRing = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.0065, 6, 16), gripMat);
+      // Powder snow-basket ring + hub near pole tip
+      const basketRing = new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.006, 6, 16), gripMat);
       basketRing.rotation.x = Math.PI * 0.5;
-      basketRing.position.set(0, -1.02, 0);
+      basketRing.position.set(0, -1.06, 0);
       pole.add(basketRing);
 
-      const basketHub = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.011, 0.014, 10), accentMat);
-      basketHub.position.set(0, -1.02, 0);
+      const basketHub = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.011, 0.014, 10), accentMat);
+      basketHub.position.set(0, -1.06, 0);
       pole.add(basketHub);
 
-      // Anatomical winter ski-glove fist wrapping the grip
-      const palm = new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.052, 6, 12), gloveMat);
-      palm.scale.set(0.95, 1.0, 1.18);
-      palm.position.set(side * 0.012, 0.072, 0.024);
-      palm.rotation.set(0.18, 0, -side * 0.12);
+      // Compact technical winter glove fist gripping the handle cleanly
+      const palm = new THREE.Mesh(new THREE.CapsuleGeometry(0.033, 0.040, 6, 12), gloveMat);
+      palm.scale.set(0.92, 1.0, 1.12);
+      palm.position.set(side * 0.010, 0.068, 0.014);
+      palm.rotation.set(0.12, 0, -side * 0.08);
       pole.add(palm);
 
-      // Thumb knuckle wrapping over front-inner grip
-      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.035, 5, 8), gloveMat);
-      thumb.position.set(-side * 0.024, 0.115, -0.006);
-      thumb.rotation.set(-0.35, 0, side * 0.65);
+      // Tucked thumb wrapping naturally around inner grip
+      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.013, 0.022, 5, 8), gloveMat);
+      thumb.position.set(-side * 0.017, 0.092, -0.005);
+      thumb.rotation.set(-0.22, 0, side * 0.55);
       pole.add(thumb);
 
-      // Insulated winter jacket sleeve cuff extending naturally toward bottom corner (visible on tuck/brake/landing!)
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.068, 0.26, 12), sleeveMat);
-      cuff.position.set(side * 0.046, 0.02, 0.155);
-      cuff.rotation.set(1.22, -side * 0.28, -side * 0.15);
+      // Closed jacket wrist-cuff angled along the forearm toward the skier's lower shoulder
+      // (In pole local space under negative X pitch, -Y/-Z points cleanly down & back toward camera hips!)
+      const cuff = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.13, 6, 12), sleeveMat);
+      cuff.position.set(side * 0.036, -0.042, -0.032);
+      cuff.rotation.set(0.42, 0, side * 0.28);
       pole.add(cuff);
 
-      // Subtle velcro wrist cinch strap on jacket sleeve
-      const cinch = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.056, 0.022, 12), accentMat);
-      cinch.position.set(side * 0.028, 0.042, 0.088);
-      cinch.rotation.set(1.22, -side * 0.28, -side * 0.15);
+      // Subtle wrist gaiter band bridging glove to sleeve cuff
+      const cinch = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.038, 0.016, 12), gripMat);
+      cinch.position.set(side * 0.020, 0.018, -0.010);
+      cinch.rotation.set(0.42, 0, side * 0.28);
       pole.add(cinch);
 
       return pole;
@@ -203,8 +208,8 @@ export class FirstPersonSkiRig {
     this.leftPolePivot.add(buildPoleAndHand(-1));
     this.rightPolePivot.add(buildPoleAndHand(1));
 
-    this.leftPolePivot.position.set(-0.40, -0.37, -0.54);
-    this.rightPolePivot.position.set(0.40, -0.37, -0.54);
+    this.leftPolePivot.position.set(-0.46, -0.54, -0.64);
+    this.rightPolePivot.position.set(0.46, -0.54, -0.64);
     this.group.add(this.leftPolePivot, this.rightPolePivot);
 
     this.group.traverse((obj) => {
@@ -406,37 +411,37 @@ export class FirstPersonSkiRig {
     this.rightSkiPivot.rotation.set(skiPitch + rightChatter * 2.8, skiYaw, skiRoll, 'YXZ');
 
     // 2. Poles + Winter Gloves / Jacket Cuffs Animation:
+    // - Cruising: sleek carbon pole shafts frame the lower corners; gloved grips peek subtly near bottom edges
     // - Tuck: hands pull inward & forward along chest, shafts sweep back aerodynamically along ribs!
-    // - Hockey-Stop: hands brace forward & wider against deceleration G-force!
-    // - Landing: hands thrust briefly forward & upward for knee-compression balance!
-    const poleX = lerp(0.39, 0.25, this.animTuck) + this.animBrake * 0.07 + this.landingSlap * 0.06;
+    // - Hockey-Stop & Landing: gloved hands & jacket cuffs rise cleanly into lower corners for balance!
+    const poleX = lerp(0.47, 0.30, this.animTuck) + this.animBrake * 0.05 + this.landingSlap * 0.05;
     const poleY =
-      lerp(-0.37, -0.24, this.animTuck) +
-      this.animBrake * 0.08 +
-      this.landingSlap * 0.10 +
-      Math.sin(this.chatterPhase * 0.35) * 0.005;
+      lerp(-0.56, -0.37, this.animTuck) +
+      this.animBrake * 0.13 +
+      this.landingSlap * 0.13 +
+      Math.sin(this.chatterPhase * 0.35) * 0.004;
     const poleZ =
-      lerp(-0.53, -0.40, this.animTuck) - this.animBrake * 0.06 - this.landingSlap * 0.11;
-    // In aerodynamic tuck, shafts sweep steeply backward along body (-1.45 rad)!
+      lerp(-0.66, -0.53, this.animTuck) - this.animBrake * 0.05 - this.landingSlap * 0.09;
+    // In aerodynamic tuck, shafts sweep steeply backward along ribs (-1.52 rad)!
     const polePitch =
-      lerp(-0.62, -1.46, this.animTuck) +
-      this.animAirPitch * 0.42 -
-      this.animBrake * 0.22 -
+      lerp(-0.88, -1.52, this.animTuck) +
+      this.animAirPitch * 0.38 -
+      this.animBrake * 0.24 -
       this.landingSlap * 0.28;
-    const poleRoll = -this.animRoll * 0.16;
+    const poleRoll = -this.animRoll * 0.15;
 
     this.leftPolePivot.position.set(-poleX, poleY, poleZ);
     this.leftPolePivot.rotation.set(
       polePitch,
-      0.18 - this.animTuck * 0.24 + this.animBrake * 0.15,
-      0.22 + poleRoll + this.animTuck * 0.18
+      0.20 - this.animTuck * 0.26 + this.animBrake * 0.14,
+      0.26 + poleRoll + this.animTuck * 0.16
     );
 
     this.rightPolePivot.position.set(poleX, poleY, poleZ);
     this.rightPolePivot.rotation.set(
       polePitch,
-      -0.18 + this.animTuck * 0.24 - this.animBrake * 0.15,
-      -0.22 + poleRoll - this.animTuck * 0.18
+      -0.20 + this.animTuck * 0.26 - this.animBrake * 0.14,
+      -0.26 + poleRoll - this.animTuck * 0.16
     );
   }
 

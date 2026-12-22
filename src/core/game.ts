@@ -379,6 +379,7 @@ export class AlpineSkiGame {
     this.skiRig.group.visible = true;
     this.state = 'playing';
     this.sound.setMuted(false);
+    (document.activeElement as HTMLElement | null)?.blur?.();
     this.hud.setState('playing', this.selectedTrackId, this.ghost.bestTimeSec);
     this.hud.showFirstRunGestureHint();
   }
@@ -403,6 +404,7 @@ export class AlpineSkiGame {
     this.state = 'playing';
     this.sound.setMuted(false);
     this.lastNow = performance.now();
+    (document.activeElement as HTMLElement | null)?.blur?.();
     this.hud.setState('playing', this.selectedTrackId, this.ghost.bestTimeSec);
   }
 
@@ -663,7 +665,7 @@ export class AlpineSkiGame {
     this.postState.gradeTint.copy(this.atmosphere.currentGradeTint);
 
     this.postProcessor.render(this.scene, this.helmetCam.camera, this.postState);
-    this.updatePerfAndDrs(dt, this.renderer.info.render.calls);
+    this.updatePerfAndDrs(dt, this.postProcessor.lastDrawCalls);
   }
 
   private updateMenuFlyover(dt: number): void {
