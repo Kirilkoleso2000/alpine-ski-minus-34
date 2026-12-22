@@ -391,17 +391,17 @@ export class FirstPersonSkiRig {
     this.rightSkiPivot.position.set(stance, baseY + rightChatter, baseZ + leadOffset);
     this.rightSkiPivot.rotation.set(skiPitch + rightChatter * 2.5, skiYaw, skiRoll, 'YXZ');
 
-    // Symmetrical carbon ski poles framing lower-mid flanks cleanly out of HUD plate corners
-    const poleX = lerp(0.45, 0.30, this.animTuck);
-    const poleY = lerp(-0.53, -0.39, this.animTuck) + Math.sin(this.chatterPhase * 0.35) * 0.005;
-    const poleZ = lerp(-0.56, -0.45, this.animTuck);
-    const polePitch = lerp(-0.84, -1.28, this.animTuck) + this.animAirPitch * 0.42;
+    // Symmetrical carbon ski poles visibly framing lower-mid flanks between skis and outer HUD cards
+    const poleX = lerp(0.39, 0.29, this.animTuck);
+    const poleY = lerp(-0.37, -0.30, this.animTuck) + Math.sin(this.chatterPhase * 0.35) * 0.005;
+    const poleZ = lerp(-0.54, -0.44, this.animTuck);
+    const polePitch = lerp(-0.62, -1.12, this.animTuck) + this.animAirPitch * 0.38;
     const poleRoll = -this.animRoll * 0.15;
 
     this.leftPolePivot.position.set(-poleX, poleY, poleZ);
-    this.leftPolePivot.rotation.set(polePitch, 0.16 - this.animTuck * 0.18, 0.24 + poleRoll);
+    this.leftPolePivot.rotation.set(polePitch, 0.18 - this.animTuck * 0.16, 0.22 + poleRoll);
 
     this.rightPolePivot.position.set(poleX, poleY, poleZ);
-    this.rightPolePivot.rotation.set(polePitch, -0.16 + this.animTuck * 0.18, -0.24 + poleRoll);
+    this.rightPolePivot.rotation.set(polePitch, -0.18 + this.animTuck * 0.16, -0.22 + poleRoll);
   }
 }

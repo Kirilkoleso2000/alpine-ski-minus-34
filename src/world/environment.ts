@@ -76,14 +76,15 @@ function buildSpruceGeometry(): THREE.BufferGeometry {
     indices.push(b0, b1, t1, b0, t1, t0);
   }
 
-  // 2. Six asymmetric staggered whorls of individual drooping snow-laden 3D conifer boughs
+  // 2. Seven asymmetric staggered whorls of individual drooping snow-laden 3D conifer boughs
   const whorls = [
     { y: 1.95, count: 7, len: 2.55, width: 0.92, droop: 1.05, thick: 0.44, twist: 0.15 },
     { y: 3.30, count: 7, len: 2.24, width: 0.84, droop: 0.92, thick: 0.40, twist: 0.62 },
     { y: 4.65, count: 6, len: 1.88, width: 0.74, droop: 0.78, thick: 0.36, twist: 1.18 },
     { y: 6.00, count: 6, len: 1.50, width: 0.64, droop: 0.62, thick: 0.31, twist: 1.78 },
     { y: 7.25, count: 5, len: 1.12, width: 0.52, droop: 0.46, thick: 0.26, twist: 2.35 },
-    { y: 8.40, count: 5, len: 0.74, width: 0.40, droop: 0.30, thick: 0.22, twist: 2.95 },
+    { y: 8.35, count: 5, len: 0.78, width: 0.42, droop: 0.30, thick: 0.23, twist: 2.95 },
+    { y: 9.20, count: 4, len: 0.50, width: 0.32, droop: 0.18, thick: 0.19, twist: 0.55 },
   ];
 
   for (let w = 0; w < whorls.length; w++) {
@@ -99,7 +100,7 @@ function buildSpruceGeometry(): THREE.BufferGeometry {
       const bLen = wh.len * rng.range(0.84, 1.18);
       const bW = wh.width * rng.range(0.86, 1.14);
       const bDroop = wh.droop * rng.range(0.82, 1.22);
-      const yRoot = wh.y + rng.range(-0.22, 0.22);
+      const yRoot = wh.y + rng.range(-0.18, 0.18);
 
       // Sculpted 3D bough frond: root -> arched snow-bearing mid-shoulder -> drooping feathery tip
       const rootTop = pushVert(dirX * 0.08, yRoot + wh.thick * 0.85, dirZ * 0.08, 1, 0.38);
@@ -145,14 +146,14 @@ function buildSpruceGeometry(): THREE.BufferGeometry {
     }
   }
 
-  // 3. Narrow tapered snowy spire crown at the very top (y = 8.9 .. 11.2m)
-  const spireApex = pushVert(rng.range(-0.06, 0.06), 11.2, rng.range(-0.06, 0.06), 1, 1.0);
+  // 3. Narrow tapered snowy spire crown nested seamlessly into whorl 7 (y = 8.95 .. 10.9m)
+  const spireApex = pushVert(rng.range(-0.05, 0.05), 10.9, rng.range(-0.05, 0.05), 1, 1.0);
   const spireBase = positions.length / 3;
   const spireSides = 5;
   for (let i = 0; i < spireSides; i++) {
     const a = (i / spireSides) * Math.PI * 2 + 0.3;
-    const r = 0.44 * rng.range(0.85, 1.15);
-    pushVert(Math.cos(a) * r, 8.85 + rng.range(-0.12, 0.12), Math.sin(a) * r, 1, 0.85);
+    const r = 0.42 * rng.range(0.85, 1.15);
+    pushVert(Math.cos(a) * r, 8.95 + rng.range(-0.10, 0.10), Math.sin(a) * r, 1, 0.86);
   }
   for (let i = 0; i < spireSides; i++) {
     const n = (i + 1) % spireSides;
@@ -548,15 +549,36 @@ export class AlpineEnvironment {
     this.pylonMesh = new THREE.InstancedMesh(pylonGeo, pylonMat, MAX_PYLONS);
     this.pylonMesh.frustumCulled = false;
 
-    // 7. Overhead Steel Ski-Lift Cable
+    // 7. Overhead Steel Ski-Lift Cable (fades smoothly into atmospheric distance fog!)
     const cableGeo = new THREE.BufferGeometry();
     const cablePositions = new Float32Array(MAX_PYLONS * 3);
     this.liftCableAttr = new THREE.BufferAttribute(cablePositions, 3);
     cableGeo.setAttribute('position', this.liftCableAttr);
-    const cableMat = new THREE.LineBasicMaterial({
-      color: 0x1c2532,
+    const cableMat = new THREE.ShaderMaterial({
       transparent: true,
-      opacity: 0.72,
+      uniforms: {
+        uFogColor: atmo.uFogColor,
+        uFogDensity: atmo.uFogDensity,
+      },
+      vertexShader: /* glsl */ `
+        varying float vDist;
+        void main() {
+          vec4 worldPos = modelMatrix * vec4(position, 1.0);
+          vDist = length(cameraPosition - worldPos.xyz);
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uFogColor;
+        uniform float uFogDensity;
+        varying float vDist;
+        void main() {
+          float fade = exp(-vDist * uFogDensity * 1.65) * (1.0 - smoothstep(140.0, 235.0, vDist));
+          if (fade <= 0.01) discard;
+          vec3 col = mix(vec3(0.05, 0.07, 0.10), uFogColor, 1.0 - fade);
+          gl_FragColor = vec4(col, fade * 0.78);
+        }
+      `,
     });
     this.liftCableLine = new THREE.Line(cableGeo, cableMat);
     this.liftCableLine.frustumCulled = false;

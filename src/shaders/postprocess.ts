@@ -185,11 +185,11 @@ export class AlpinePostProcessor {
         varying vec2 vUv;
 
         void main() {
-          vec3 sum = texture2D(tInput, vUv).rgb * 0.227027;
-          sum += texture2D(tInput, vUv + uDirection * 1.384615).rgb * 0.316216;
-          sum += texture2D(tInput, vUv - uDirection * 1.384615).rgb * 0.316216;
-          sum += texture2D(tInput, vUv + uDirection * 3.230769).rgb * 0.070270;
-          sum += texture2D(tInput, vUv - uDirection * 3.230769).rgb * 0.070270;
+          vec3 sum = texture2D(tInput, vUv).rgb * 0.28;
+          sum += texture2D(tInput, vUv + uDirection * 1.18).rgb * 0.25;
+          sum += texture2D(tInput, vUv - uDirection * 1.18).rgb * 0.25;
+          sum += texture2D(tInput, vUv + uDirection * 2.55).rgb * 0.11;
+          sum += texture2D(tInput, vUv - uDirection * 2.55).rgb * 0.11;
           gl_FragColor = vec4(sum, 1.0);
         }
       `,
@@ -489,27 +489,27 @@ export class AlpinePostProcessor {
       this.renderer.setRenderTarget(this.brightTarget);
       this.renderer.render(this.quadScene, this.quadCamera);
 
-      // 3. Quarter-res tight circular bloom (H -> V)
+      // 3. Quarter-res tight circular bloom (H -> V, 1.0x stride prevents grid artifacts)
       this.quadMesh.material = this.blurMat;
       this.blurMat.uniforms.tInput.value = this.brightTarget.texture;
-      this.blurMat.uniforms.uDirection.value.set(this.texelSizeQ.x * 1.35, 0);
+      this.blurMat.uniforms.uDirection.value.set(this.texelSizeQ.x, 0);
       this.renderer.setRenderTarget(this.blurQ1);
       this.renderer.render(this.quadScene, this.quadCamera);
 
       this.blurMat.uniforms.tInput.value = this.blurQ1.texture;
-      this.blurMat.uniforms.uDirection.value.set(0, this.texelSizeQ.y * 1.35);
+      this.blurMat.uniforms.uDirection.value.set(0, this.texelSizeQ.y);
       this.renderer.setRenderTarget(this.blurQ2);
       this.renderer.render(this.quadScene, this.quadCamera);
 
-      // 4. Eighth-res wide soft atmospheric bloom halo (High quality)
+      // 4. Eighth-res wide soft atmospheric bloom halo (High quality, seamless 1.0x stride)
       if (this.quality === 'high') {
         this.blurMat.uniforms.tInput.value = this.blurQ2.texture;
-        this.blurMat.uniforms.uDirection.value.set(this.texelSizeE.x * 1.65, 0);
+        this.blurMat.uniforms.uDirection.value.set(this.texelSizeE.x, 0);
         this.renderer.setRenderTarget(this.blurE1);
         this.renderer.render(this.quadScene, this.quadCamera);
 
         this.blurMat.uniforms.tInput.value = this.blurE1.texture;
-        this.blurMat.uniforms.uDirection.value.set(0, this.texelSizeE.y * 1.65);
+        this.blurMat.uniforms.uDirection.value.set(0, this.texelSizeE.y);
         this.renderer.setRenderTarget(this.blurE2);
         this.renderer.render(this.quadScene, this.quadCamera);
       }

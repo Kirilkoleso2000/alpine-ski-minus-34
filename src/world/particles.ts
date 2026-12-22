@@ -198,9 +198,10 @@ export class AlpineParticles {
           if (r2 > 0.25) discard;
 
           // Crisp diamond crystal core + soft outer glow
-          float soft = pow(1.0 - r2 * 4.0, 1.85);
-          float core = smoothstep(0.06, 0.008, r2);
-          float distFade = smoothstep(1.0, 3.6, vDist) * (1.0 - smoothstep(22.0, 34.0, vDist));
+          float soft = pow(1.0 - r2 * 4.0, 2.0);
+          float core = smoothstep(0.055, 0.008, r2);
+          // Fade out flakes closer than 2.4m so no giant blurry orb parks in center of goggles
+          float distFade = smoothstep(2.4, 5.4, vDist) * (1.0 - smoothstep(22.0, 34.0, vDist));
 
           // Vivid shimmering −34° airborne diamond ice crystals catching solar forward scatter!
           vec3 V = normalize(vWorldPos - cameraPosition);
@@ -210,21 +211,23 @@ export class AlpineParticles {
           float crystalGlint = twinkle * uDiamondDust * (1.4 + sunAlign * 3.5);
 
           vec3 baseCol = uSkyShadowColor * 0.42 + uSunColor * 0.56 + uSunMieColor * sunAlign * 0.65;
-          vec3 col = baseCol * (0.85 + crystalGlint * 2.2) + vec3(1.1, 1.25, 1.5) * core * crystalGlint * 2.6;
+          vec3 col = baseCol * (0.85 + crystalGlint * 1.9) + vec3(1.1, 1.25, 1.5) * core * crystalGlint * 2.1;
 
-          // Intense luminous snowflakes lighting up directly inside the Night headlamp cone!
+          // Luminous snowflakes lighting up specifically inside the Night headlamp beam!
           float lampMask = 0.0;
           vec3 toLamp = vec3(0.0, 1.0, 0.0);
           vec3 lampLight = evalHeadlamp(
             vWorldPos, vec3(0.0, 1.0, 0.0), uHeadlampPos, uHeadlampDir, uHeadlampIntensity, lampMask, toLamp
           );
-          col += lampLight * (2.6 + twinkle * 2.8);
+          col += lampLight * (1.85 + twinkle * 1.4);
+          // Clamp HDR per-flake energy to 2.2 so bloom forms clean soft circles, never grid spikes
+          col = min(col, vec3(2.2));
 
-          // Outside the headlamp beam at night, keep snowflakes very faint so beam contrast pops dramatically!
-          float nightDim = mix(1.0, 0.16, uHeadlampIntensity);
-          float alpha = (soft * 0.72 + core * 0.35) * distFade *
-            (0.24 * nightDim + uDiamondDust * 0.42 * nightDim + lampMask * 1.45);
-          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.96));
+          // Outside the headlamp beam at night, keep snowflakes very faint so beam corridor pops dramatically
+          float nightDim = mix(1.0, 0.08, uHeadlampIntensity);
+          float alpha = (soft * 0.72 + core * 0.32) * distFade *
+            (0.24 * nightDim + uDiamondDust * 0.42 * nightDim + lampMask * 1.55);
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94));
         }
       `,
     });

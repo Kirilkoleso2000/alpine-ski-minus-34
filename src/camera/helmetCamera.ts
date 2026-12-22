@@ -138,8 +138,8 @@ export class HelmetCamera {
       return mesh;
     };
 
-    const innerCore = buildVolumetricShell(36, 4.4, 0.11, 0xdcf0ff);
-    const outerSpill = buildVolumetricShell(44, 10.2, 0.065, 0x8ec3f8);
+    const innerCore = buildVolumetricShell(38, 3.8, 0.24, 0xdcf0ff);
+    const outerSpill = buildVolumetricShell(46, 9.2, 0.13, 0x8cc2f8);
     this.lightConeGroup.add(innerCore, outerSpill);
     this.lightConeGroup.visible = false;
   }
