@@ -128,14 +128,14 @@ export function createAlpineSnowMaterial(
         // 1. 3-SURFACE MICRO-RELIEF NORMALS: Corduroy vs Glazed Ice Sheets vs 3-Octave FBM Deep Powder
         float groom = clamp(vGroom, 0.0, 1.0);
         float ice = clamp(vIce, 0.0, 1.0);
-        float cordFade = 1.0 - smoothstep(24.0, 88.0, camDist);
+        float cordFade = 1.0 - smoothstep(12.0, 54.0, camDist);
 
-        // Crisp snowcat corduroy ribs (flattened smoothly where wind-scoured ice sheets appear)
-        float cordPhase = acrossCoord * 17.5;
+        // Fine, slightly wandering grooming ribs avoid a hard moire band in the head-mounted view.
+        float cordPhase = acrossCoord * 11.5 + sin(alongCoord * 0.10) * 0.32;
         float cordWave = sin(cordPhase);
-        float cordDeriv = (cos(cordPhase) * 0.24 + cos(cordPhase * 2.0 + 0.5) * 0.075) * cordFade * (1.0 - ice * 0.85);
-        float passSeam = cos(acrossCoord * 1.52) * 0.045 * cordFade;
-        float wornTrack = sin(acrossCoord * 3.1 + sin(alongCoord * 0.14) * 1.8) * 0.032 * cordFade;
+        float cordDeriv = (cos(cordPhase) * 0.13 + cos(cordPhase * 2.0 + 0.5) * 0.035) * cordFade * (1.0 - ice * 0.85);
+        float passSeam = cos(acrossCoord * 1.52 + sin(alongCoord * 0.045) * 0.7) * 0.022 * cordFade;
+        float wornTrack = sin(acrossCoord * 2.2 + sin(alongCoord * 0.14) * 1.8) * 0.018 * cordFade;
 
         // Multi-layered 3-octave FBM deep powder pillows
         vec3 powFbm = fbm2Grad3(vWorldPos.xz * 0.28);

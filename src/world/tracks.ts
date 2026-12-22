@@ -8,6 +8,9 @@ export interface TrackConfig {
   mode: GameMode;
   targetDistanceM: number;
   seed: number;
+  difficulty: number; // 1..5 route rating, reflected by turn rhythm and terrain features
+  turnAmplitude: number; // Additional short-radius S-turn component in meters
+  turnFrequency: number; // Short-turn frequency in radians per meter
   defaultWeather: WeatherPresetId;
   groomBaseWidth: number;
   curveAmp: number;
@@ -39,6 +42,9 @@ export const TRACK_CONFIGS: Record<TrackId, TrackConfig> = {
     mode: 'sprint',
     targetDistanceM: SPRINT_DISTANCE_M,
     seed: 34025,
+    difficulty: 2,
+    turnAmplitude: 4.2,
+    turnFrequency: 0.018,
     defaultWeather: 'alpenglow',
     groomBaseWidth: 13.8,
     curveAmp: 1.0,
@@ -61,6 +67,9 @@ export const TRACK_CONFIGS: Record<TrackId, TrackConfig> = {
     mode: 'sprint',
     targetDistanceM: SPRINT_DISTANCE_M,
     seed: 88210,
+    difficulty: 3,
+    turnAmplitude: 5.4,
+    turnFrequency: 0.021,
     defaultWeather: 'night',
     groomBaseWidth: 13.2,
     curveAmp: 0.92,
@@ -83,6 +92,9 @@ export const TRACK_CONFIGS: Record<TrackId, TrackConfig> = {
     mode: 'sprint',
     targetDistanceM: SPRINT_DISTANCE_M,
     seed: 64193,
+    difficulty: 5,
+    turnAmplitude: 8.2,
+    turnFrequency: 0.024,
     defaultWeather: 'frost34',
     groomBaseWidth: 10.6,
     curveAmp: 1.15,
@@ -105,6 +117,9 @@ export const TRACK_CONFIGS: Record<TrackId, TrackConfig> = {
     mode: 'endless',
     targetDistanceM: 0,
     seed: 91504,
+    difficulty: 4,
+    turnAmplitude: 6.8,
+    turnFrequency: 0.020,
     defaultWeather: 'alpenglow',
     groomBaseWidth: 12.6,
     curveAmp: 1.08,

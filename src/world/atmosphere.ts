@@ -276,6 +276,25 @@ export class AlpineAtmosphere {
             float moonDisc = smoothstep(0.9991, 0.99965, sunCos);
             float moonGlow = pow(sunCos, 64.0) * 0.28;
             sky += vec3(0.55, 0.68, 0.95) * (moonDisc * 0.82 + moonGlow) * uNightFactor;
+
+            // Layered aurora curtains with slow motion, vertical folds and a cool violet edge.
+            float nightMask = smoothstep(0.38, 0.96, uNightFactor);
+            float azimuth = atan(dir.z, dir.x);
+            float broadNoise = noise2(vec2(azimuth * 1.7 - uTime * 0.018, 2.4 + uTime * 0.009));
+            float ribbonCenter = 0.38
+              + sin(azimuth * 2.15 + uTime * 0.052) * 0.12
+              + (broadNoise - 0.5) * 0.12;
+            float ribbon = exp(-pow((dir.y - ribbonCenter) * 13.0, 2.0));
+            float folds = noise2(vec2(azimuth * 13.0 + uTime * 0.035, dir.y * 2.7 - uTime * 0.075));
+            float curtain = ribbon * smoothstep(0.31, 0.68, folds) * smoothstep(0.06, 0.20, dir.y);
+
+            float secondCenter = ribbonCenter + 0.105 + sin(azimuth * 3.1 - uTime * 0.035) * 0.035;
+            float secondRibbon = exp(-pow((dir.y - secondCenter) * 19.0, 2.0));
+            float secondFolds = noise2(vec2(azimuth * 19.0 - uTime * 0.048, dir.y * 3.4 + uTime * 0.06));
+            float secondCurtain = secondRibbon * smoothstep(0.36, 0.74, secondFolds);
+            vec3 auroraColor = mix(vec3(0.035, 0.72, 0.34), vec3(0.28, 0.18, 0.72),
+              smoothstep(0.42, 0.78, noise2(vec2(azimuth * 2.6 + 1.7, uTime * 0.012 + 0.4))));
+            sky += auroraColor * (curtain * 0.46 + secondCurtain * 0.20) * nightMask;
           }
 
           if (uStarIntensity > 0.01 && dir.y > 0.04) {

@@ -68,7 +68,7 @@ export class AlpineSkiGame {
   private mode: GameMode = 'sprint';
   private settings: GameSettings;
 
-  // Delicate snow-on-visor particle pool (6 pre-allocated Vector4s, zero per-frame allocs!)
+  // Delicate snow-on-visor particle pool (10 pre-allocated Vector4s, zero per-frame allocs!)
   private readonly visorFlakes: THREE.Vector4[] = [];
   private readonly flakeAge = new Float32Array(VISOR_FLAKE_COUNT);
   private readonly flakeLife = new Float32Array(VISOR_FLAKE_COUNT);
@@ -496,10 +496,10 @@ export class AlpineSkiGame {
       const uvY = clamp(0.5 + dy * radial * 0.50, 0.05, 0.95);
 
       this.flakeAge[idx] = 0;
-      this.flakeLife[idx] = 2.2 + Math.random() * 1.9; // Melts & blows away in 2.2–4.1s
+      this.flakeLife[idx] = 2.4 + Math.random() * 1.8; // Small flakes melt or blow away in 2.4–4.2s
       this.flakeRadius[idx] = isMid
-        ? 0.0085 + Math.random() * 0.0055
-        : 0.011 + Math.random() * 0.0095;
+        ? 0.0075 + Math.random() * 0.005
+        : 0.009 + Math.random() * 0.0075;
       this.flakeDirX[idx] = dx;
       this.flakeDirY[idx] = dy;
       this.visorFlakes[idx].set(uvX, uvY, this.flakeRadius[idx], 0.01);
@@ -515,7 +515,7 @@ export class AlpineSkiGame {
     }
 
     // Subtle spawn pressure from hockey-stop, deep powder carving, or −34° snowfall
-    const weatherDrip = this.settings.weather === 'frost34' ? 0.26 : 0.05;
+    const weatherDrip = this.settings.weather === 'frost34' ? 0.34 : 0.12;
     const splashDrive =
       this.physics.hockeyStopWall * 2.1 +
       (1.0 - this.physics.groomFactor) * this.physics.carveIntensity * 1.15 +
@@ -551,7 +551,7 @@ export class AlpineSkiGame {
       const fadeIn = Math.min(1, t * 8.0);
       const fadeOut = Math.pow(1.0 - t, 1.35);
       f.z = this.flakeRadius[i] * (0.92 + 0.15 * (1.0 - t));
-      f.w = fadeIn * fadeOut * 0.85;
+      f.w = fadeIn * fadeOut * 0.76;
     }
   }
 

@@ -497,9 +497,20 @@ function buildChaletGeometry(): THREE.BufferGeometry {
   deck.translate(0, 3.65, 4.9);
   parts.push({ geo: deck, r: 0.28, g: 0.18, b: 0.11 });
 
-  const rail = new THREE.BoxGeometry(7.6, 0.78, 0.14);
-  rail.translate(0, 4.18, 5.5);
-  parts.push({ geo: rail, r: 0.30, g: 0.19, b: 0.12 });
+  // Open timber balustrade with a broad snow-dusted handrail and individually visible posts.
+  const handrail = new THREE.BoxGeometry(7.8, 0.16, 0.22);
+  handrail.translate(0, 4.28, 5.5);
+  parts.push({ geo: handrail, r: 0.34, g: 0.22, b: 0.14 });
+  for (let i = 0; i < 7; i++) {
+    const post = new THREE.BoxGeometry(0.16, 0.88, 0.18);
+    post.translate(-3.55 + i * (7.1 / 6), 4.05, 5.5);
+    parts.push({ geo: post, r: 0.38, g: 0.25, b: 0.16 });
+  }
+  for (let y = 3.90; y <= 4.16; y += 0.26) {
+    const rail = new THREE.BoxGeometry(7.35, 0.10, 0.12);
+    rail.translate(0, y, 5.5);
+    parts.push({ geo: rail, r: 0.30, g: 0.19, b: 0.12 });
+  }
 
   // Warm glowing HDR golden alpine windows on all 4 facades (glow beautifully in dusk, frost, & night!)
   const winGlow = 2.65;
@@ -851,6 +862,7 @@ export class AlpineEnvironment {
     const netMat = createAlpinePropMaterial(atmo, {
       baseColor: new THREE.Color(0xffffff),
       snowTop: 0.08,
+      emissive: 0.22,
       vertexColors: true,
       alphaGrid: true,
       doubleSide: true,
@@ -1195,7 +1207,8 @@ export class AlpineEnvironment {
           const side = (c & 1) === 0 ? -1 : 1;
           const cx = track.getCenterX(chZ);
           const hw = track.getGroomHalfWidth(chZ);
-          const chX = cx + side * (hw + rng.range(11.5, 16.5));
+          // Keep chalets just beyond the piste shoulder so the lit facades read clearly in the downhill view.
+          const chX = cx + side * (hw + rng.range(9.5, 12.0));
           const chY = track.getBaseHeight(chX, chZ);
 
           this.dummy.position.set(chX, chY - 0.35, chZ);

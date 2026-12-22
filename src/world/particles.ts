@@ -6,12 +6,12 @@ import { AtmosphereUniforms } from './atmosphere';
 
 const POWDER_COUNT = 340;
 const CHUNK_COUNT = 180;
-const SNOW_VOLUME_ULTRA = 1300;
-const SNOW_VOLUME_HIGH = 950;
-const SNOW_VOLUME_PERF = 520;
-const SNOW_BOX_HALF_X = 28;
-const SNOW_BOX_HALF_Y = 14;
-const SNOW_BOX_HALF_Z = 34;
+const SNOW_VOLUME_ULTRA = 1900;
+const SNOW_VOLUME_HIGH = 1400;
+const SNOW_VOLUME_PERF = 760;
+const SNOW_BOX_HALF_X = 32;
+const SNOW_BOX_HALF_Y = 17;
+const SNOW_BOX_HALF_Z = 38;
 
 /**
  * Triple-layer zero-allocation HDR snow particle system:
@@ -297,7 +297,7 @@ export class AlpineParticles {
           vWorldPos = worldPos.xyz;
           vec4 mvPos = viewMatrix * worldPos;
           vDist = -mvPos.z;
-          float baseSize = mix(2.0, 4.3, aSeed) * mix(0.85, 1.42, max(uDiamondDust, uHeadlampIntensity * 0.9));
+          float baseSize = mix(2.2, 5.0, aSeed) * mix(0.9, 1.38, max(uDiamondDust, uHeadlampIntensity * 0.9));
           gl_PointSize = clamp(baseSize * (18.0 / max(vDist, 1.0)), 1.5, 10.0);
           gl_Position = projectionMatrix * mvPos;
         }
@@ -694,9 +694,10 @@ export class AlpineParticles {
       const p3 = i * 3;
       const seed = this.airSeeds[i];
 
-      const x = this.airPositions[p3] + Math.sin(elapsed * 1.1 + seed * 19.0) * 0.75 * dt;
-      const y = this.airPositions[p3 + 1] - (1.2 + seed * 1.5) * dt;
-      const z = this.airPositions[p3 + 2] + Math.cos(elapsed * 0.9 + seed * 13.0) * 0.55 * dt;
+      const gust = Math.sin(elapsed * 0.62 + seed * 24.0);
+      const x = this.airPositions[p3] + (gust * 1.8 + Math.sin(elapsed * 1.1 + seed * 19.0) * 0.65) * dt;
+      const y = this.airPositions[p3 + 1] - (2.8 + seed * 3.8) * dt;
+      const z = this.airPositions[p3 + 2] + (gust * 0.7 + Math.cos(elapsed * 0.9 + seed * 13.0) * 0.45) * dt;
 
       let dx = x - camX;
       let dy = y - camY;

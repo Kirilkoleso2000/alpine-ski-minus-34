@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GraphicsQuality } from '../core/types';
 
-export const VISOR_FLAKE_COUNT = 6;
+export const VISOR_FLAKE_COUNT = 10;
 
 export interface PostProcessState {
   time: number;
@@ -357,7 +357,7 @@ export class AlpinePostProcessor {
 
           // 3. Peripheral Radial Motion Blur (center 36% crystal sharp; outer edges stream > 65 km/h)
           float edgeMask = smoothstep(0.36, 1.15, r);
-          float blurAmt = uMotionBlur * edgeMask * 0.052;
+          float blurAmt = uMotionBlur * edgeMask * 0.074;
 
           // 4. Subtle Photorealistic Radial Chromatic Aberration (+ adrenaline flash on Near-Miss)
           vec2 radialDir = centered / max(length(centered), 0.0001);
@@ -568,7 +568,7 @@ export class AlpinePostProcessor {
       }
     }
 
-    const speedBlur = Math.max(0, Math.min(1, (state.speedKmh - 65) / 68));
+    const speedBlur = Math.max(0, Math.min(1, (state.speedKmh - 50) / 76));
     const speedNorm = Math.max(0, Math.min(1, state.speedKmh / 130));
 
     const cu = this.compositeMat.uniforms;

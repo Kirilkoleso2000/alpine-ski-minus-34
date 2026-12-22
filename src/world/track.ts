@@ -22,6 +22,7 @@ export class AlpineTrack {
   private phase1 = 0;
   private phase2 = 0;
   private phase3 = 0;
+  private phase4 = 0;
   private kickerCache = new Map<number, KickerFeature | null>();
 
   constructor(trackId: TrackId = 'alpenglow_ridge') {
@@ -37,6 +38,7 @@ export class AlpineTrack {
     this.phase1 = rng.range(0, Math.PI * 2);
     this.phase2 = rng.range(0, Math.PI * 2);
     this.phase3 = rng.range(0, Math.PI * 2);
+    this.phase4 = rng.range(0, Math.PI * 2);
     this.kickerCache.clear();
   }
 
@@ -59,16 +61,19 @@ export class AlpineTrack {
    */
   public getCenterX(z: number): number {
     const d = Math.max(0, -z);
-    const intro = smoothstep(10, 82, d);
+    const intro = smoothstep(10, 140, d);
     const amp = this.config.curveAmp;
-    const curve =
-      (Math.sin(d * 0.0068 + this.phase1) * 31.0 +
-        Math.sin(d * 0.0155 + this.phase2) * 13.0 +
-        Math.sin(d * 0.0031 + this.phase3) * 40.0 -
-        (Math.sin(this.phase1) * 31.0 +
-          Math.sin(this.phase2) * 13.0 +
-          Math.sin(this.phase3) * 40.0)) *
-      amp;
+    const broadCurve =
+      Math.sin(d * 0.0068 + this.phase1) * 31.0 +
+      Math.sin(d * 0.0155 + this.phase2) * 13.0 +
+      Math.sin(d * 0.0031 + this.phase3) * 40.0 -
+      (Math.sin(this.phase1) * 31.0 +
+        Math.sin(this.phase2) * 13.0 +
+        Math.sin(this.phase3) * 40.0);
+    const shortTurns =
+      (Math.sin(d * this.config.turnFrequency + this.phase4) - Math.sin(this.phase4)) *
+      this.config.turnAmplitude;
+    const curve = broadCurve * amp + shortTurns;
     return curve * intro;
   }
 
@@ -252,7 +257,7 @@ export class AlpineTrack {
       Math.cos(d * 0.058 + this.phase3) * 0.85;
 
     const curv = this.getCurvature(z);
-    const bank = clamp(curv * 46.0, -0.15, 0.15) * clamp(dx, -hw * 1.4, hw * 1.4);
+    const bank = clamp(curv * 54.0, -0.19, 0.19) * clamp(dx, -hw * 1.4, hw * 1.4);
 
     const bowl = smoothstep(hw * 0.7, hw * 2.4, absDx) * 3.8;
     const flankExcess = Math.max(0, absDx - (hw + 7.5));

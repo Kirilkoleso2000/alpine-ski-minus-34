@@ -127,7 +127,7 @@ export class AlpineHud {
         <button type="button" class="track-card ${id === selectedTrack ? 'active' : ''}" data-track="${id}">
           <div class="track-card-top">
             <span class="track-name">${cfg.name}</span>
-            <span class="track-badge tabular">${cfg.badge}</span>
+            <span class="track-badge tabular">${cfg.badge} · ${cfg.difficulty}/5</span>
           </div>
           <div class="track-sub">${cfg.subtitle}</div>
           <div class="track-card-foot">${pbHtml}</div>
