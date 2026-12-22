@@ -203,32 +203,43 @@ export class AlpineSoundEngine {
     } else {
       const groom = physics.groomFactor;
       const powder = 1.0 - groom;
+      const ice = physics.iceFactor;
       const edgeWork = clamp(
-        0.16 + physics.carveIntensity * 0.72 + physics.brake * 0.95,
+        0.16 + physics.carveIntensity * 0.72 + physics.brake * 1.15,
         0,
-        1.4
+        1.65
       );
 
-      // Crisp icy edge rasp on groomed corduroy
+      // Crisp icy edge rasp on groomed corduroy + sharp glassy bite on glazed alpine ice
       this.carveFilter?.frequency.setTargetAtTime(
-        1900 + physics.carveIntensity * 1850 + physics.brake * 900,
+        1850 + physics.carveIntensity * 1850 + physics.brake * 1050 + ice * 980,
         now,
         0.04
       );
+      if (this.carveFilter) {
+        this.carveFilter.Q.setTargetAtTime(1.85 + ice * 1.65, now, 0.06);
+      }
       this.carveGain?.gain.setTargetAtTime(
-        clamp(groom * edgeWork * speedNorm * 0.24, 0, 0.36),
+        clamp((groom + ice * 0.55) * edgeWork * speedNorm * 0.26, 0, 0.42),
         now,
         0.04
       );
 
-      // Warm lush snow rustle in deep powder or braking spray
+      // Warm lush snow rustle in deep powder + juicy thick scraping snow-wall roar on hockey-stop!
       this.powderFilter?.frequency.setTargetAtTime(
-        420 + physics.sprayIntensity * 480,
+        390 + physics.sprayIntensity * 520 + physics.hockeyStopWall * 380,
         now,
         0.05
       );
       this.powderGain?.gain.setTargetAtTime(
-        clamp((powder * 0.85 + physics.brake * 0.65) * (0.28 + edgeWork * 0.72) * speedNorm * 0.44, 0, 0.55),
+        clamp(
+          (powder * 0.85 + physics.brake * 0.92 + physics.hockeyStopWall * 0.45) *
+            (0.28 + edgeWork * 0.72) *
+            speedNorm *
+            0.48,
+          0,
+          0.66
+        ),
         now,
         0.05
       );
@@ -236,7 +247,7 @@ export class AlpineSoundEngine {
   }
 
   /**
-   * Stereo-panned Doppler wind-whip transient when grazing past a tree/rock.
+   * Stereo-panned Doppler wind-whip transient when grazing past a tree/rock/lamp.
    */
   public playNearMiss(side: number, closeness: number): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
@@ -273,40 +284,41 @@ export class AlpineSoundEngine {
   }
 
   /**
-   * Muffled low-end snow landing thump + soft snow crunch burst.
+   * Deep muffled snow landing compression thud + fan-burst snow slap crunch.
    */
   public playLanding(impact: number): void {
     if (!this.ctx || !this.masterGain || !this.pinkBuffer) return;
     const now = this.ctx.currentTime;
-    const amp = clamp(impact, 0.2, 1.0);
+    const amp = clamp(impact, 0.22, 1.0);
 
-    // Sub-bass snow compression thud
+    // Dense sub-bass ski-slap & snow compression thud
     const osc = this.ctx.createOscillator();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(118, now);
-    osc.frequency.exponentialRampToValueAtTime(36, now + 0.16);
+    osc.frequency.setValueAtTime(104 + amp * 28, now);
+    osc.frequency.exponentialRampToValueAtTime(32, now + 0.19);
 
     const oscGain = this.ctx.createGain();
-    oscGain.gain.setValueAtTime(0.42 * amp, now);
-    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    oscGain.gain.setValueAtTime(0.50 * amp, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
     osc.connect(oscGain);
     oscGain.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.19);
+    osc.stop(now + 0.22);
 
-    // Muffled snow spray slap
+    // Muffled snow spray burst slap
     const src = this.ctx.createBufferSource();
     src.buffer = this.pinkBuffer;
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(520 + amp * 420, now);
+    lp.frequency.setValueAtTime(480 + amp * 520, now);
+    lp.frequency.exponentialRampToValueAtTime(210, now + 0.22);
     const nGain = this.ctx.createGain();
-    nGain.gain.setValueAtTime(0.36 * amp, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    nGain.gain.setValueAtTime(0.46 * amp, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
     src.connect(lp);
     lp.connect(nGain);
     nGain.connect(this.masterGain);
-    src.start(now, Math.random(), 0.18);
+    src.start(now, Math.random(), 0.24);
   }
 
   public playJump(): void {

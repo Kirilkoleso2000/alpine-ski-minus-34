@@ -50,9 +50,12 @@ export class SkiPhysics {
   public speedKmh = 43.2;
   public maxSpeedKmh = 43.2;
   public groomFactor = 1; // 1 = corduroy, 0 = deep powder
+  public iceFactor = 0; // 0..1 glazed alpine ice sheet
   public carveIntensity = 0; // 0..1
-  public sprayIntensity = 0; // 0..1 powder/snow spray output
-  public goggleSplashRate = 0; // 0..1 frost & spray hitting goggles
+  public sprayIntensity = 0; // 0..1.6 powder/snow spray output
+  public hockeyStopWall = 0; // 0..1.5 thick sideways wall of snow on hard braking
+  public landingBurst = 0; // 0..1 transient landing snow & body shockwave
+  public goggleSplashRate = 0; // 0..1.5 frost & spray hitting visor
   public isAirborne = false;
   public airtime = 0;
   public totalAirtime = 0;
@@ -110,8 +113,11 @@ export class SkiPhysics {
     this.speedKmh = this.speed * 3.6;
     this.maxSpeedKmh = this.speedKmh;
     this.groomFactor = 1;
+    this.iceFactor = 0;
     this.carveIntensity = 0;
     this.sprayIntensity = 0;
+    this.hockeyStopWall = 0;
+    this.landingBurst = 0;
     this.goggleSplashRate = 0;
     this.isAirborne = false;
     this.airtime = 0;
@@ -161,40 +167,48 @@ export class SkiPhysics {
       this.speed = Math.hypot(this.vx, this.vz);
       this.speedKmh = this.speed * 3.6;
       this.sprayIntensity = 0;
+      this.hockeyStopWall = 0;
+      this.landingBurst = Math.max(0, this.landingBurst - dt * 2.5);
       this.goggleSplashRate = 0;
       return;
     }
 
-    // 1. Sample terrain beneath skier
+    // 1. Sample terrain & surface beneath skier (corduroy vs glazed ice vs deep powder)
     track.getNormal(this.x, this.z, this.tmpNormal);
     this.groomFactor = track.getGroomFactor(this.x, this.z);
+    this.iceFactor = track.getIceFactor(this.x, this.z);
     const powderFactor = 1.0 - this.groomFactor;
 
-    // 2. Smooth body postures (tuck, brake, carving edge)
-    const targetTuck = input.tuck && !input.brake ? 1 : 0;
-    const targetBrake = input.brake && !this.isAirborne ? 1 : 0;
+    // 2. Smooth body postures (analog tuck & brake from keyboard or one-finger mobile gestures)
+    const targetBrake = !this.isAirborne ? input.brakeAmount : 0;
+    const targetTuck = targetBrake < 0.15 ? input.tuckAmount : 0;
     this.tuck = lerp(this.tuck, targetTuck, clamp(dt * 8.5, 0, 1));
-    this.brake = lerp(this.brake, targetBrake, clamp(dt * 11.0, 0, 1));
+    this.brake = lerp(this.brake, targetBrake, clamp(dt * 11.5, 0, 1));
     this.nearMissBoost = Math.max(0, this.nearMissBoost - dt * 0.55);
+    this.landingBurst = Math.max(0, this.landingBurst - dt * 2.6);
 
     // Steering & carving edge angle
-    const steerInput = input.steer; // -1 left, +1 right
-    if (steerInput !== 0) {
+    const steerInput = input.steer; // -1 left .. +1 right (proportional on mobile)
+    if (Math.abs(steerInput) > 0.08) {
       this.skidDir = steerInput > 0 ? 1 : -1;
     }
 
-    const edgeResponsiveness = this.isAirborne ? 3.5 : lerp(6.8, 11.5, this.groomFactor);
+    const edgeResponsiveness = this.isAirborne
+      ? 3.5
+      : lerp(6.8, 11.8, this.groomFactor) * lerp(1.0, 0.85, this.iceFactor);
     this.edgeAngle = lerp(this.edgeAngle, steerInput, clamp(dt * edgeResponsiveness, 0, 1));
 
-    // Hockey-stop sideways ski twist
-    const targetSkid = this.brake * this.skidDir * 0.92;
-    this.skidAngle = lerp(this.skidAngle, targetSkid, clamp(dt * 10.5, 0, 1));
+    // Expressive 65-75° sideways hockey-stop ski slash (1.24 rad ≈ 71°)
+    const targetSkid = this.brake * this.skidDir * 1.24;
+    this.skidAngle = lerp(this.skidAngle, targetSkid, clamp(dt * 11.5, 0, 1));
 
-    // Heading yaw update: sharper carve bite on corduroy, floatier drift in deep powder
+    // Heading yaw update: sharper carve bite on corduroy, slicker drift on ice, floatier arcs in powder
     const speedFactor = clamp(this.speed / 18.0, 0.35, 1.4);
     const turnRate = this.isAirborne
       ? 0.45
-      : lerp(1.32, 1.88, this.groomFactor) * (1.0 - this.tuck * 0.22);
+      : lerp(1.32, 1.9, this.groomFactor) *
+        lerp(1.0, 0.86, this.iceFactor) *
+        (1.0 - this.tuck * 0.22);
     // Right steer (+1) decreases yaw (since forward = (-sin(yaw), -cos(yaw)))
     this.yaw -= this.edgeAngle * turnRate * speedFactor * dt;
 
@@ -218,7 +232,7 @@ export class SkiPhysics {
 
     if (input.consumeJump() && this.coyoteTimer > 0) {
       const kickerBonus = track.getKickerElevation(this.x, this.z) > 0.25 ? 2.8 : 0;
-      this.vy = Math.max(this.vy, 0) + 6.1 + kickerBonus;
+      this.vy = Math.max(this.vy, 0) + 6.2 + kickerBonus;
       this.isAirborne = true;
       this.coyoteTimer = 0;
       this.events.jumped = true;
@@ -229,13 +243,12 @@ export class SkiPhysics {
 
     if (!this.isAirborne) {
       // Gravity projected onto slope plane (g_tangent = g - (g·N)N)
-      // Since g = (0, -gravity, 0), g·N = -gravity * ny
       const slopeAccX = gravity * this.tmpNormal.y * this.tmpNormal.x;
       const slopeAccZ = gravity * this.tmpNormal.y * this.tmpNormal.z;
 
-      // Extra alpine downhill drive so gameplay stays fast and exhilarating (~75-135 km/h)
-      const tuckDrive = this.tuck * 9.8 + this.nearMissBoost * 9.0;
-      const baseDrive = lerp(3.4, 5.2, this.groomFactor);
+      // Extra alpine downhill drive so gameplay stays fast and exhilarating (~75-138 km/h)
+      const tuckDrive = this.tuck * 10.2 + this.nearMissBoost * 9.0;
+      const baseDrive = lerp(3.4, 5.2, this.groomFactor) + this.iceFactor * 1.15;
 
       this.vx += (slopeAccX + fwdX * (baseDrive + tuckDrive)) * dt;
       this.vz += (slopeAccZ + fwdZ * (baseDrive + tuckDrive)) * dt;
@@ -244,17 +257,19 @@ export class SkiPhysics {
       let vFwd = this.vx * fwdX + this.vz * fwdZ;
       let vLat = this.vx * rightX + this.vz * rightZ;
 
-      // Lateral carving bite: strong rail grip on groomed corduroy, playful drift in powder
-      const lateralGrip = lerp(3.6, 10.8, this.groomFactor) * (1.0 - this.brake * 0.55);
+      // Lateral carving bite: strong rail grip on corduroy, crisp drift on glazed ice, floaty in powder
+      const iceSlip = lerp(1.0, 0.56, this.iceFactor);
+      const lateralGrip =
+        lerp(3.6, 10.8, this.groomFactor) * iceSlip * (1.0 - this.brake * 0.58);
       const latKill = Math.exp(-lateralGrip * dt);
       const oldLat = vLat;
       vLat *= latKill;
 
-      // Carving energy transfer: slight speed bleed when throwing hard arcs, strong bleed on hockey stop
+      // Carving energy transfer: slight speed bleed on hard arcs, strong bleed on hockey-stop
       const carveDrag = Math.abs(this.edgeAngle) * lerp(0.24, 0.085, this.groomFactor);
-      const aeroDrag = lerp(0.0056, 0.0036, this.tuck); // Quadratic air drag sets realistic terminal velocity
-      const snowDrag = lerp(0.26, 0.035, this.groomFactor); // Deep powder slows smoothly
-      const brakeDrag = this.brake * lerp(2.8, 4.4, this.groomFactor);
+      const aeroDrag = lerp(0.0056, 0.0034, this.tuck); // Aerodynamic tuck pushes top speed higher
+      const snowDrag = lerp(0.26, 0.035, this.groomFactor) * lerp(1.0, 0.55, this.iceFactor);
+      const brakeDrag = this.brake * lerp(2.8, 4.6, this.groomFactor) * lerp(1.0, 0.72, this.iceFactor);
 
       const totalDrag = snowDrag + carveDrag + brakeDrag + aeroDrag * Math.max(0, vFwd);
       vFwd = Math.max(4.5, vFwd * Math.exp(-totalDrag * dt));
@@ -263,23 +278,30 @@ export class SkiPhysics {
       this.vx = fwdX * vFwd + rightX * vLat;
       this.vz = fwdZ * vFwd + rightZ * vLat;
 
-      // Intensity metrics for audio, trail depth, powder plumes, and goggle frost/spray
+      // Intensity metrics for audio, trail depth, powder plumes, snow chunks, and delicate visor specks
       const latSlip = Math.abs(oldLat) / Math.max(8, vFwd);
+      const speedWork = clamp(vFwd / 20, 0.15, 1.15);
       this.carveIntensity = clamp(
-        Math.abs(this.edgeAngle) * clamp(vFwd / 22, 0.2, 1.0) + latSlip * 0.8,
+        Math.abs(this.edgeAngle) * clamp(vFwd / 22, 0.2, 1.0) + latSlip * 0.85,
         0,
         1
       );
-      this.sprayIntensity = clamp(
-        this.carveIntensity * (0.35 + powderFactor * 0.95) + this.brake * (0.75 + powderFactor * 0.65),
+      this.hockeyStopWall = clamp(
+        this.brake * speedWork * (0.95 + powderFactor * 0.55) * (1.0 - this.iceFactor * 0.35),
         0,
         1.5
       );
-      this.goggleSplashRate = clamp(
-        this.brake * (0.45 + powderFactor * 0.95) +
-          powderFactor * this.carveIntensity * 0.55,
+      this.sprayIntensity = clamp(
+        this.carveIntensity * (0.35 + powderFactor * 0.98) +
+          this.hockeyStopWall * 1.15,
         0,
-        1.4
+        1.65
+      );
+      this.goggleSplashRate = clamp(
+        this.hockeyStopWall * (0.65 + powderFactor * 0.75) +
+          powderFactor * this.carveIntensity * 0.62,
+        0,
+        1.5
       );
     } else {
       // Airborne: light air drag + gentle mid-air steering polish
@@ -291,6 +313,7 @@ export class SkiPhysics {
 
       this.carveIntensity = lerp(this.carveIntensity, 0, clamp(dt * 8, 0, 1));
       this.sprayIntensity = lerp(this.sprayIntensity, 0, clamp(dt * 12, 0, 1));
+      this.hockeyStopWall = lerp(this.hockeyStopWall, 0, clamp(dt * 14, 0, 1));
       this.goggleSplashRate = 0;
     }
 
@@ -341,13 +364,15 @@ export class SkiPhysics {
         this.y = newGroundY;
         this.vy = groundRiseRate;
         this.isAirborne = false;
-        if (this.airtime > 0.16) {
-          this.events.landedImpact = clamp(impactVel / 14.0, 0.2, 1.0);
-          // Burst of powder on landing
-          this.sprayIntensity = Math.min(1.5, this.sprayIntensity + this.events.landedImpact * 1.1);
+        if (this.airtime > 0.14) {
+          const impact = clamp(impactVel / 13.5, 0.22, 1.0);
+          this.events.landedImpact = impact;
+          this.landingBurst = Math.max(this.landingBurst, impact);
+          // Fan burst of snow powder & delicate specks on landing
+          this.sprayIntensity = Math.min(1.65, this.sprayIntensity + impact * 1.25);
           this.goggleSplashRate = Math.min(
             1.5,
-            this.goggleSplashRate + this.events.landedImpact * (0.4 + powderFactor * 0.8)
+            this.goggleSplashRate + impact * (0.45 + powderFactor * 0.85)
           );
         }
         this.airtime = 0;
@@ -385,11 +410,12 @@ export class SkiPhysics {
     const rZ = this.z + rightZ * halfStance;
 
     const depth = clamp(
-      0.32 + this.carveIntensity * 0.45 + this.brake * 0.55 + powderFactor * 0.35,
-      0.25,
+      (0.32 + this.carveIntensity * 0.48 + this.brake * 0.62 + powderFactor * 0.36) *
+        lerp(1.0, 0.45, this.iceFactor),
+      0.2,
       1.0
     );
-    const width = 0.16 + this.brake * 0.26 + powderFactor * 0.12;
+    const width = 0.16 + this.brake * 0.34 + powderFactor * 0.12;
 
     this.trailA[this.trailHead].set(leftX, leftZ, rX, rZ);
     this.trailB[this.trailHead].set(depth, width, 1.0, 0.0);
@@ -427,7 +453,7 @@ export class SkiPhysics {
       const obs = obstacles[i];
       // Fast Z culling first
       const dz = obs.z - this.z;
-      if (dz > 4.0 || dz < -4.0) continue;
+      if (dz > 5.0 || dz < -5.0) continue;
 
       const dx = obs.x - this.x;
       const distSq = dx * dx + dz * dz;
@@ -450,11 +476,17 @@ export class SkiPhysics {
       }
 
       // Near-miss: passing closer than 1.6m from obstacle edge at > 55 km/h
+      const canNearMiss =
+        obs.kind === 'tree' ||
+        obs.kind === 'rock' ||
+        obs.kind === 'lamp' ||
+        obs.kind === 'cannon' ||
+        obs.kind === 'pylon';
       if (
         !obs.nearMissed &&
-        (obs.kind === 'tree' || obs.kind === 'rock') &&
+        canNearMiss &&
         this.speedKmh >= NEAR_MISS_SPEED_KMH &&
-        dz > -0.6 // Just passing or alongside the obstacle
+        dz > -0.6
       ) {
         obs.nearMissed = true;
         const sideDot = dx * rightX + dz * rightZ;

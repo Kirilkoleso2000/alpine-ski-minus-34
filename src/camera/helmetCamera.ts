@@ -187,17 +187,17 @@ export class HelmetCamera {
     settings: GameSettings,
     nightFactor: number
   ): void {
-    // 1. Trigger landing suspension impulse
+    // 1. Trigger velocity-proportional landing knee-compression spring
     if (physics.events.landedImpact > 0) {
-      this.springVel -= 3.5 + physics.events.landedImpact * 4.9;
+      this.springVel -= 4.0 + physics.events.landedImpact * 5.8;
     }
 
-    // Damped spring-mass suspension for landing compression & knee absorption
-    const stiffness = 62.0;
-    const damping = 10.5;
+    // Damped spring-mass suspension for knee-flex landing compression & elastic rebound
+    const stiffness = 58.0;
+    const damping = 9.8;
     const springAcc = -stiffness * this.springOffset - damping * this.springVel;
     this.springVel += springAcc * dt;
-    this.springOffset = clamp(this.springOffset + this.springVel * dt, -0.52, 0.24);
+    this.springOffset = clamp(this.springOffset + this.springVel * dt, -0.58, 0.26);
 
     // Decay transient impulses
     const decay = Math.exp(-8.5 * dt);
@@ -205,10 +205,10 @@ export class HelmetCamera {
     this.nearMissImpulseYaw *= decay;
     this.crashShake = Math.max(0, this.crashShake - dt * 2.2);
 
-    // 2. Dynamic focal length FOV: base focalMm (15..20mm, default 18mm) widens by up to 3mm at high speed!
+    // 2. Dynamic focal length FOV: base focalMm (15..20mm, default 18mm) widens down to 14.5mm in high-speed tuck!
     const speedNorm = clamp((physics.speedKmh - 25) / 105, 0, 1);
     const effectiveFocalMm = clamp(
-      settings.focalMm - speedNorm * 3.0 - physics.nearMissBoost * 1.15,
+      settings.focalMm - speedNorm * 2.25 - physics.tuck * 1.45 - physics.nearMissBoost * 1.1,
       11.5,
       24.0
     );
@@ -216,7 +216,7 @@ export class HelmetCamera {
     const targetFov = clamp(
       2.0 * Math.atan(24.0 / (2.0 * effectiveFocalMm)) * (180.0 / Math.PI),
       52.0,
-      102.0
+      104.0
     );
     this.currentFov = lerp(this.currentFov, targetFov, clamp(dt * 6.5, 0, 1));
     if (Math.abs(this.camera.fov - this.currentFov) > 0.02) {
@@ -224,43 +224,54 @@ export class HelmetCamera {
       this.camera.updateProjectionMatrix();
     }
 
-    // 3. Helmet eye height (lowers smoothly into aerodynamic tuck)
-    const targetHeight = lerp(1.62, 1.16, physics.tuck);
-    this.currentEyeHeight = lerp(this.currentEyeHeight, targetHeight, clamp(dt * 8.0, 0, 1));
+    // 3. Helmet eye height (lowers smoothly into aerodynamic tuck, dips subtly on hard hockey-stop crouch)
+    const targetHeight = lerp(1.62, 1.12, physics.tuck) - physics.brake * 0.14;
+    this.currentEyeHeight = lerp(this.currentEyeHeight, targetHeight, clamp(dt * 8.2, 0, 1));
 
-    // 4. Corduroy micro-chatter & crash camera shake
-    this.chatterPhase += dt * (28.0 + physics.speed * 1.9);
-    const corduroyChatter = !physics.isAirborne
-      ? physics.groomFactor *
-        clamp(physics.speedKmh / 100, 0, 1) *
-        (0.008 + physics.carveIntensity * 0.012)
+    // 4. Corduroy / glazed ice micro-chatter, hockey-stop snow resistance shudder, & crash shake
+    const chatterFreq = 28.0 + physics.speed * 1.95 + physics.iceFactor * 16.0;
+    this.chatterPhase += dt * chatterFreq;
+    const hardpackAmp = !physics.isAirborne
+      ? (physics.groomFactor + physics.iceFactor * 0.65) *
+        clamp(physics.speedKmh / 95, 0, 1) *
+        (0.0075 + physics.carveIntensity * 0.011 + physics.tuck * 0.005)
       : 0;
-    const chatterY = Math.sin(this.chatterPhase) * corduroyChatter;
-    const chatterRoll = Math.cos(this.chatterPhase * 1.37) * corduroyChatter * 0.45;
+    const brakeShudder = !physics.isAirborne ? physics.hockeyStopWall * 0.021 : 0;
+    const chatterY =
+      Math.sin(this.chatterPhase) * hardpackAmp +
+      Math.sin(elapsed * 44.0) * brakeShudder;
+    const chatterX = Math.cos(elapsed * 39.0) * brakeShudder * 0.85;
+    const chatterRoll =
+      Math.cos(this.chatterPhase * 1.37) * hardpackAmp * 0.45 +
+      Math.sin(elapsed * 34.0) * brakeShudder * 1.25;
+
     const shakeAmt = this.crashShake * this.crashShake * 0.24;
     const shakeX = Math.sin(elapsed * 53.0) * shakeAmt;
     const shakeY = Math.cos(elapsed * 61.0) * shakeAmt;
 
-    // 5. Inertial camera orientation: look down the slope, bank into carving arcs
-    const targetYaw = physics.yaw - physics.edgeAngle * 0.08 + this.nearMissImpulseYaw;
+    // 5. Inertial camera orientation: look down the slope, bank into carving arcs, lean back on hockey-stop G-force
+    const targetYaw = physics.yaw - physics.edgeAngle * 0.085 + this.nearMissImpulseYaw;
     this.currentYaw = lerp(this.currentYaw, targetYaw, clamp(dt * 11.0, 0, 1));
 
     const airPitch = physics.isAirborne ? clamp(physics.vy * 0.018, -0.1, 0.14) : 0;
-    const targetPitch = -0.25 - physics.tuck * 0.045 + airPitch + this.springOffset * 0.22;
-    this.currentPitch = lerp(this.currentPitch, targetPitch, clamp(dt * 7.5, 0, 1));
+    const brakeLeanBack = physics.brake * 0.075 * clamp(physics.speedKmh / 45, 0, 1);
+    const targetPitch =
+      -0.25 - physics.tuck * 0.055 + brakeLeanBack + airPitch + this.springOffset * 0.24;
+    this.currentPitch = lerp(this.currentPitch, targetPitch, clamp(dt * 7.8, 0, 1));
 
     const targetRoll =
-      -physics.edgeAngle * (0.19 + speedNorm * 0.11) +
+      -physics.edgeAngle * (0.20 + speedNorm * 0.12) -
+      physics.skidAngle * 0.08 +
       this.nearMissImpulseRoll +
       chatterRoll;
-    this.currentRoll = lerp(this.currentRoll, targetRoll, clamp(dt * 7.5, 0, 1));
+    this.currentRoll = lerp(this.currentRoll, targetRoll, clamp(dt * 7.8, 0, 1));
 
     const rightX = Math.cos(this.currentYaw);
     const rightZ = -Math.sin(this.currentYaw);
-    const bodyLeanOffset = physics.edgeAngle * 0.34;
+    const bodyLeanOffset = physics.edgeAngle * 0.36;
 
     this.camera.position.set(
-      physics.x + rightX * bodyLeanOffset + shakeX,
+      physics.x + rightX * bodyLeanOffset + chatterX + shakeX,
       physics.y + this.currentEyeHeight + this.springOffset + chatterY + shakeY,
       physics.z + rightZ * bodyLeanOffset
     );
@@ -273,7 +284,7 @@ export class HelmetCamera {
     this.lampPitch = lerp(this.lampPitch, this.currentPitch + 0.015, clamp(dt * 5.0, 0, 1));
 
     this.headlampIntensity = nightFactor;
-    this.headlamp.intensity = nightFactor * 3.4;
+    this.headlamp.intensity = nightFactor * 3.2;
 
     // Mount headlamp slightly above & forward of helmet brow so volumetric cone frames upper view cleanly
     this.headlampPos.set(
@@ -305,5 +316,18 @@ export class HelmetCamera {
       this.coneUniforms.uIntensity.value = nightFactor;
       this.coneUniforms.uTime.value = elapsed;
     }
+  }
+
+  public dispose(): void {
+    this.lightConeGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m) => m.dispose());
+        } else {
+          obj.material.dispose();
+        }
+      }
+    });
   }
 }
