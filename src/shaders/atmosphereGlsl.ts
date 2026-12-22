@@ -1,9 +1,16 @@
+import { MAX_ACTIVE_LAMPS } from '../core/types';
+
 /**
- * Shared GLSL chunks for physically grounded Mie height/distance atmospheric scattering,
- * dual-zone night helmet SpotLight illumination, analytic-gradient FBM noise, and deterministic hashes.
+ * Shared GLSL chunks for:
+ * - Henyey-Greenstein Mie height/distance atmospheric fog
+ * - Dual-zone Night helmet SpotLight
+ * - Analytical 12-lamp Night Piste floodlight pools (diffuse + specular + half-vector for snow sparkles!)
+ * - Analytic 3-octave FBM noise and fast hashes
  * All world shaders output linear HDR color (tone-mapped once in post-processing).
  */
 export const ALPINE_COMMON_GLSL = /* glsl */ `
+#define MAX_LAMPS ${MAX_ACTIVE_LAMPS}
+
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
@@ -27,9 +34,6 @@ float valueNoise2(vec2 p) {
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-/**
- * Analytic value noise + exact spatial derivatives vec3(val, d/dx, d/dz) in a single lookup.
- */
 vec3 noise2Grad(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
@@ -50,9 +54,6 @@ vec3 noise2Grad(vec2 p) {
   );
 }
 
-/**
- * 3-octave FBM with analytic derivatives vec3(val, d/dx, d/dz) for deep wind-sculpted powder.
- */
 vec3 fbm2Grad3(vec2 p) {
   vec3 n1 = noise2Grad(p);
   mat2 r = mat2(0.8, 0.6, -0.6, 0.8);
@@ -82,9 +83,6 @@ float fbm2(vec2 p) {
   return v;
 }
 
-/**
- * Henyey-Greenstein Mie forward scattering phase function (normalized artistic lobe).
- */
 float miePhase(float cosTheta, float g) {
   float g2 = g * g;
   float denom = max(1.0 + g2 - 2.0 * g * cosTheta, 0.05);
@@ -92,8 +90,7 @@ float miePhase(float cosTheta, float g) {
 }
 
 /**
- * Shared height + distance atmospheric fog with Henyey-Greenstein Mie in-scattering
- * around the sun disc so distant terrain, spruce slopes, and Alps dissolve smoothly.
+ * Shared height + distance atmospheric fog with Henyey-Greenstein Mie in-scattering.
  */
 vec3 applyAlpineFog(
   vec3 color,
@@ -110,17 +107,14 @@ vec3 applyAlpineFog(
   float dist = length(rel);
   vec3 viewDir = rel / max(dist, 0.0001);
 
-  // Valley mist is denser below camera elevation and clears smoothly on upper alpine ridges
   float relHeight = worldPos.y - (camPos.y - 4.0);
   float heightMod = exp(-clamp(relHeight, -28.0, 140.0) * heightFalloff);
-  // Subtle near-field clarity so foreground 15m stays razor-crisp even in -34° frost
   float nearClear = smoothstep(4.0, 26.0, dist);
   float opticalDepth = dist * fogDensity * mix(0.55, 1.0, nearClear) * clamp(heightMod, 0.28, 1.65);
 
   float fogAmount = 1.0 - exp(-opticalDepth * 0.82 - opticalDepth * opticalDepth * 0.28);
   fogAmount = clamp(fogAmount, 0.0, 0.992);
 
-  // Physical Mie forward-scatter aureole around sun
   float sunCos = dot(viewDir, sunDir);
   float mieBroad = clamp(miePhase(sunCos, 0.58) * 1.35, 0.0, 1.0);
   float mieCore = clamp(miePhase(sunCos, 0.84) * 0.32, 0.0, 1.2);
@@ -131,8 +125,7 @@ vec3 applyAlpineFog(
 }
 
 /**
- * Evaluates dual-zone helmet-mounted LED SpotLight illumination for Night preset:
- * intense narrow high-beam hotspot + smooth wide spill cone reaching 145m downhill.
+ * Evaluates dual-zone helmet-mounted LED SpotLight illumination.
  */
 vec3 evalHeadlamp(
   vec3 worldPos,
@@ -155,21 +148,73 @@ vec3 evalHeadlamp(
   toLampDir = -fragDir;
 
   float cosAngle = dot(fragDir, lampDir);
-  // Wide peripheral spill (~32 deg half-angle) + bright focused center hotspot (~13 deg half-angle)
   float spill = smoothstep(0.82, 0.94, cosAngle);
   float hotspot = smoothstep(0.945, 0.992, cosAngle);
   float cone = spill * 0.42 + hotspot * 1.15;
   if (cone <= 0.001) return vec3(0.0);
 
-  // Physically inspired falloff tuned for 100+ km/h downhill visibility without near-field blowout
   float atten = 1.0 / (1.0 + 0.018 * dist + 0.00048 * dist * dist);
   float rangeFade = 1.0 - smoothstep(100.0, 155.0, dist);
   float mask = cone * atten * rangeFade * lampIntensity;
   beamMask = mask;
 
-  // Tighter normal response so snow ridges, corduroy ribs, and tree trunks sculpt dramatically in the beam
   float diff = clamp((dot(N, toLampDir) + 0.16) / 1.16, 0.0, 1.0);
   vec3 lampColor = vec3(0.84, 0.94, 1.14) * 2.55;
   return lampColor * diff * mask;
+}
+
+/**
+ * Evaluates analytical warm floodlight pools from up to 12 nearby Night Piste streetlamp masts
+ * at virtually zero GPU cost (replaces 50+ expensive real SpotLights for locked 60 FPS!).
+ * Outputs strongest lamp direction + mask so snow ice-crystals sparkle under every floodlight!
+ */
+vec3 evalStreetLamps(
+  vec3 worldPos,
+  vec3 N,
+  vec4 lamps[MAX_LAMPS],
+  float lampCount,
+  out float bestMask,
+  out vec3 bestToLamp
+) {
+  bestMask = 0.0;
+  bestToLamp = vec3(0.0, 1.0, 0.0);
+  if (lampCount < 0.5) return vec3(0.0);
+
+  vec3 accum = vec3(0.0);
+  vec3 warmFlood = vec3(1.24, 0.90, 0.54) * 2.15;
+
+  for (int i = 0; i < MAX_LAMPS; i++) {
+    vec4 lp = lamps[i];
+    if (lp.w <= 0.01) continue;
+
+    vec3 diff = worldPos - lp.xyz;
+    float d2 = dot(diff, diff);
+    // Fast radial reject (~28m light reach per floodlight mast)
+    if (d2 > 784.0) continue;
+
+    float invD = inversesqrt(max(d2, 0.25));
+    vec3 fragDir = diff * invD;
+    vec3 toBulb = -fragDir;
+
+    // Downward stadium-floodlight cone aimed gently toward the slope
+    float downCos = -fragDir.y;
+    float cone = smoothstep(0.14, 0.68, downCos);
+    if (cone <= 0.002) continue;
+
+    // Smooth inverse-square pool with soft outer edge cutoff
+    float atten = 1.0 / (1.0 + 0.0075 * d2);
+    float edgeFade = 1.0 - smoothstep(420.0, 784.0, d2);
+    float m = cone * atten * edgeFade * lp.w;
+
+    float ndl = clamp((dot(N, toBulb) + 0.22) / 1.22, 0.0, 1.0);
+    accum += warmFlood * ndl * m;
+
+    if (m > bestMask) {
+      bestMask = m;
+      bestToLamp = toBulb;
+    }
+  }
+
+  return accum;
 }
 `;

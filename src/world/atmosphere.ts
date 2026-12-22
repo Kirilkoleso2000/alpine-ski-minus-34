@@ -1,15 +1,16 @@
 import * as THREE from 'three';
 import { clamp } from '../core/rng';
-import { WeatherPresetId } from '../core/types';
+import { MAX_ACTIVE_LAMPS, WeatherPresetId } from '../core/types';
 import { HelmetCamera } from '../camera/helmetCamera';
+import { AlpineTrack } from './track';
 
 export interface WeatherPresetConfig {
   id: WeatherPresetId;
   label: string;
   sunDir: THREE.Vector3;
-  sunColor: THREE.Color; // Linear HDR (calibrated so snow stays < 0.92 while sparkles > 1.8)
-  skyShadowColor: THREE.Color; // Deep saturated alpine shadow tint (never muddy grey)
-  sssColor: THREE.Color; // Two-tone snow subsurface tint
+  sunColor: THREE.Color; // Linear HDR
+  skyShadowColor: THREE.Color; // Deep saturated alpine shadow tint
+  sssColor: THREE.Color;
   fogColor: THREE.Color;
   sunMieColor: THREE.Color;
   skyZenithColor: THREE.Color;
@@ -19,16 +20,17 @@ export interface WeatherPresetConfig {
   mieStrength: number;
   headlampFactor: number;
   starIntensity: number;
-  diamondDustFactor: number; // Shimmering airborne ice crystals in -34° frost
-  gradeTint: THREE.Color; // Post-process color grading multiplier
+  diamondDustFactor: number;
+  gradeTint: THREE.Color;
   bloomStrength: number;
   bloomThreshold: number;
   exposure: number;
 }
 
 /**
- * Shared uniform bag referenced by snow, foliage, rocks, peaks, shadows, and particle shaders.
- * Mutated in place every frame (zero allocations).
+ * Shared uniform bag referenced by snow, foliage, rocks, chalets, peaks, shadows, and particle shaders.
+ * Includes the 12-entry analytical streetlamp ring buffer for Track 2 (NIGHT PISTE // ФОНАРИ).
+ * Mutated in place every frame (strictly zero allocations).
  */
 export interface AtmosphereUniforms {
   uTime: { value: number };
@@ -45,6 +47,8 @@ export interface AtmosphereUniforms {
   uHeadlampDir: { value: THREE.Vector3 };
   uHeadlampIntensity: { value: number };
   uDiamondDust: { value: number };
+  uLampPos: { value: THREE.Vector4[] };
+  uLampCount: { value: number };
 }
 
 export const WEATHER_ORDER: WeatherPresetId[] = ['alpenglow', 'frost34', 'night'];
@@ -53,7 +57,6 @@ export const WEATHER_PRESETS: Record<WeatherPresetId, WeatherPresetConfig> = {
   alpenglow: {
     id: 'alpenglow',
     label: 'ALPENGLOW',
-    // Low golden-hour sun casts dramatic long sapphire-blue tree shadows across the piste
     sunDir: new THREE.Vector3(-0.54, 0.145, -0.83).normalize(),
     sunColor: new THREE.Color().setRGB(1.62, 1.04, 0.68),
     skyShadowColor: new THREE.Color().setRGB(0.095, 0.215, 0.48),
@@ -76,7 +79,6 @@ export const WEATHER_PRESETS: Record<WeatherPresetId, WeatherPresetConfig> = {
   frost34: {
     id: 'frost34',
     label: 'МОРОЗ −34°',
-    // Frigid steel-blue Arctic fog with crisp depth separation (never flat whiteout) + glittering ice dust
     sunDir: new THREE.Vector3(0.42, 0.175, -0.89).normalize(),
     sunColor: new THREE.Color().setRGB(1.04, 1.18, 1.34),
     skyShadowColor: new THREE.Color().setRGB(0.095, 0.195, 0.34),
@@ -99,7 +101,6 @@ export const WEATHER_PRESETS: Record<WeatherPresetId, WeatherPresetConfig> = {
   night: {
     id: 'night',
     label: 'НОЧЬ',
-    // True pitch-deep alpine midnight blue so the helmet LED headlamp carves a dramatic light tunnel
     sunDir: new THREE.Vector3(-0.34, 0.52, -0.78).normalize(),
     sunColor: new THREE.Color().setRGB(0.030, 0.056, 0.125),
     skyShadowColor: new THREE.Color().setRGB(0.0038, 0.0088, 0.024),
@@ -115,22 +116,23 @@ export const WEATHER_PRESETS: Record<WeatherPresetId, WeatherPresetConfig> = {
     starIntensity: 1.0,
     diamondDustFactor: 0.65,
     gradeTint: new THREE.Color().setRGB(0.93, 0.98, 1.07),
-    bloomStrength: 0.52,
+    bloomStrength: 0.54,
     bloomThreshold: 1.08,
     exposure: 1.04,
   },
 };
 
 /**
- * Manages the procedural HDR sky dome (with Rayleigh gradient, high-altitude cirrus bands,
- * Mie solar aureole, soft alpine moon, and twinkling stars), PBR lights for the first-person rig,
- * and smooth weather transitions across Alpenglow / Мороз −34° / Ночь.
+ * Manages procedural HDR sky dome, directional/hemisphere PBR lights,
+ * hybrid 3-PointLight moving streetlamp pool (for realistic moving reflections on 3D skis & poles
+ * under Night Piste floodlights), 12-lamp GLSL analytical array, and smooth weather transitions.
  */
 export class AlpineAtmosphere {
   public readonly uniforms: AtmosphereUniforms;
   public readonly skyMesh: THREE.Mesh;
   public readonly dirLight: THREE.DirectionalLight;
   public readonly hemiLight: THREE.HemisphereLight;
+  public readonly dynamicLampLights: THREE.PointLight[] = [];
 
   public currentPresetId: WeatherPresetId = 'alpenglow';
   public currentGradeTint = new THREE.Color(1, 1, 1);
@@ -146,6 +148,10 @@ export class AlpineAtmosphere {
 
   constructor() {
     const initial = WEATHER_PRESETS.alpenglow;
+    const lampArray: THREE.Vector4[] = [];
+    for (let i = 0; i < MAX_ACTIVE_LAMPS; i++) {
+      lampArray.push(new THREE.Vector4(0, -9999, 0, 0));
+    }
 
     this.uniforms = {
       uTime: { value: 0 },
@@ -162,15 +168,23 @@ export class AlpineAtmosphere {
       uHeadlampDir: { value: new THREE.Vector3(0, -0.2, -1) },
       uHeadlampIntensity: { value: 0 },
       uDiamondDust: { value: initial.diamondDustFactor },
+      uLampPos: { value: lampArray },
+      uLampCount: { value: 0 },
     };
 
     this.skyZenithUniform.copy(initial.skyZenithColor);
     this.skyHorizonUniform.copy(initial.skyHorizonColor);
     this.currentGradeTint.copy(initial.gradeTint);
 
-    // Three.js PBR lights for first-person 3D skis, metallic steel edges, and carbon poles
     this.dirLight = new THREE.DirectionalLight(0xffdcb8, 2.2);
     this.hemiLight = new THREE.HemisphereLight(0x4b78c2, 0x203254, 0.95);
+
+    // Hybrid pool of 3 real PointLights dynamically reassigned to the 3 nearest streetlamps
+    // so 3D PBR skis, metallic edges, poles, and gloves gleam warmly as you pass under each mast!
+    for (let i = 0; i < 3; i++) {
+      const pl = new THREE.PointLight(0xffcb8a, 0, 42, 1.5);
+      this.dynamicLampLights.push(pl);
+    }
 
     const skyGeo = new THREE.SphereGeometry(1550, 40, 24);
     this.skyMat = new THREE.ShaderMaterial({
@@ -231,11 +245,9 @@ export class AlpineAtmosphere {
           vec3 dir = normalize(vDir);
           float h = clamp(dir.y, 0.0, 1.0);
 
-          // Rayleigh vertical atmospheric gradient
           float horizonPow = pow(1.0 - h, 2.85);
           vec3 sky = mix(uZenithColor, uHorizonColor, horizonPow);
 
-          // Lower hemisphere blends cleanly into horizon haze
           if (dir.y < 0.0) {
             sky = mix(uHorizonColor, uHorizonColor * 0.55, clamp(-dir.y * 2.8, 0.0, 1.0));
           }
@@ -243,7 +255,6 @@ export class AlpineAtmosphere {
           vec3 L = normalize(uSunDir);
           float sunCos = max(dot(dir, L), 0.0);
 
-          // High-altitude wispy alpine cirrus clouds lit in rose-gold Alpenglow
           if (dir.y > 0.025 && uNightFactor < 0.95) {
             vec2 cloudUv = dir.xz / (dir.y + 0.18) * 1.45 + vec2(uTime * 0.004, -uTime * 0.002);
             float c1 = noise2(cloudUv * vec2(1.6, 0.7));
@@ -254,23 +265,19 @@ export class AlpineAtmosphere {
             sky = mix(sky, cloudCol, wisp * cloudFade * 0.42 * (1.0 - uNightFactor));
           }
 
-          // Mie solar aureole & celestial disc (sun by day, soft pale alpine moon at night)
           float mieHalo = pow(sunCos, 5.0) * 0.42 + pow(sunCos, 28.0) * 0.88;
           sky += uSunMieColor * mieHalo * uMieStrength;
 
-          // Day sun disc (HDR > 3.0 caught smoothly by multi-level bloom)
           float sunDisc = smoothstep(0.9988, 0.9997, sunCos);
           float dayWeight = 1.0 - uNightFactor;
           sky += uSunMieColor * sunDisc * (2.9 * uMieStrength + 0.5) * dayWeight;
 
-          // Subtle soft cold moon disc at night (kept below harsh bloom spike -> zero square artifacts!)
           if (uNightFactor > 0.01) {
             float moonDisc = smoothstep(0.9991, 0.99965, sunCos);
-            float moonGlow = pow(sunCos, 64.0) * 0.32;
-            sky += vec3(0.55, 0.68, 0.95) * (moonDisc * 0.85 + moonGlow) * uNightFactor;
+            float moonGlow = pow(sunCos, 64.0) * 0.28;
+            sky += vec3(0.55, 0.68, 0.95) * (moonDisc * 0.82 + moonGlow) * uNightFactor;
           }
 
-          // Crisp alpine night stars in dark zenith sky (kept cleanly below bloom artifact threshold)
           if (uStarIntensity > 0.01 && dir.y > 0.04) {
             vec3 starCell = floor(dir * 290.0);
             float rnd = starHash(starCell);
@@ -298,6 +305,9 @@ export class AlpineAtmosphere {
     scene.add(this.dirLight);
     scene.add(this.dirLight.target);
     scene.add(this.hemiLight);
+    for (let i = 0; i < this.dynamicLampLights.length; i++) {
+      scene.add(this.dynamicLampLights[i]);
+    }
   }
 
   public setPreset(id: WeatherPresetId, instant = false): void {
@@ -334,7 +344,11 @@ export class AlpineAtmosphere {
     return next;
   }
 
-  public update(dt: number, elapsed: number, helmetCam: HelmetCamera): void {
+  /**
+   * Updates atmospheric uniforms, sky dome, and hybrid Night Piste floodlight pools
+   * (12 analytical GLSL lamps + 3 dynamic moving PointLights near the player).
+   */
+  public update(dt: number, elapsed: number, helmetCam: HelmetCamera, track?: AlpineTrack): void {
     const target = WEATHER_PRESETS[this.currentPresetId];
     const t = clamp(dt * 4.5, 0, 1);
 
@@ -366,20 +380,53 @@ export class AlpineAtmosphere {
     this.skyMat.uniforms.uStarIntensity.value = this.starIntensity;
     this.skyMat.uniforms.uNightFactor.value = this.currentNightFactor;
 
-    // Sync headlamp uniforms for all custom GLSL shaders
+    const camPos = helmetCam.camera.position;
+
+    // Update 12 analytical Night Piste streetlamps & reassign 3 real PointLights to nearest masts
+    const lampCount = track
+      ? track.fillNearestStreetLamps(camPos.z, this.uniforms.uLampPos.value)
+      : 0;
+    this.uniforms.uLampCount.value = lampCount;
+
+    // On floodlit Night Piste, keep skier headlamp softer so warm streetlamp pools stay the star!
+    const lampScale = lampCount > 0 ? 0.56 : 1.0;
     this.uniforms.uHeadlampPos.value.copy(helmetCam.headlampPos);
     this.uniforms.uHeadlampDir.value.copy(helmetCam.headlampDir);
-    this.uniforms.uHeadlampIntensity.value = helmetCam.headlampIntensity;
+    this.uniforms.uHeadlampIntensity.value = helmetCam.headlampIntensity * lampScale;
 
-    // Keep sky dome centered on camera
-    this.skyMesh.position.copy(helmetCam.camera.position);
+    // Reassign 3 real PointLights to the 3 lamps closest to camera (zero alloc)
+    const lamps = this.uniforms.uLampPos.value;
+    if (lampCount > 0) {
+      // Find the starting index of the lamp nearest to camPos.z (lamps are ordered along -Z)
+      let bestStart = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < lampCount; i++) {
+        const dz = Math.abs(lamps[i].z - camPos.z);
+        if (dz < bestDist) {
+          bestDist = dz;
+          bestStart = i;
+        }
+      }
+      const first = Math.max(0, Math.min(bestStart - 1, lampCount - 3));
+      for (let p = 0; p < this.dynamicLampLights.length; p++) {
+        const idx = first + p;
+        const pl = this.dynamicLampLights[p];
+        if (idx < lampCount && lamps[idx].w > 0.01) {
+          pl.position.set(lamps[idx].x, lamps[idx].y, lamps[idx].z);
+          pl.intensity = 185.0 * lamps[idx].w;
+        } else {
+          pl.intensity = 0;
+        }
+      }
+    } else {
+      for (let p = 0; p < this.dynamicLampLights.length; p++) {
+        this.dynamicLampLights[p].intensity = 0;
+      }
+    }
 
-    // Sync PBR directional & hemisphere lights for 3D skis, poles, and metallic edges
-    // At night, dim directional/hemisphere drastically so skis are sculpted by the headlamp rim!
-    const camPos = helmetCam.camera.position;
-    this.dirLight.position
-      .copy(camPos)
-      .addScaledVector(this.uniforms.uSunDir.value, 60.0);
+    this.skyMesh.position.copy(camPos);
+
+    this.dirLight.position.copy(camPos).addScaledVector(this.uniforms.uSunDir.value, 60.0);
     this.dirLight.target.position.copy(camPos);
     this.dirLight.target.updateMatrixWorld();
 
@@ -393,5 +440,10 @@ export class AlpineAtmosphere {
     this.hemiLight.color.copy(this.skyHorizonUniform);
     this.hemiLight.groundColor.copy(this.uniforms.uSkyShadowColor.value);
     this.hemiLight.intensity = 0.95 * (1.0 - this.currentNightFactor * 0.88);
+  }
+
+  public dispose(): void {
+    this.skyMesh.geometry.dispose();
+    this.skyMat.dispose();
   }
 }

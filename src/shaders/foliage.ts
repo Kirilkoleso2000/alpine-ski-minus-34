@@ -3,11 +3,11 @@ import { AtmosphereUniforms } from '../world/atmosphere';
 import { ALPINE_COMMON_GLSL } from './atmosphereGlsl';
 
 /**
- * Custom GLSL Instanced Northern Spruce shader:
- * - Vertex wind sway on upper drooping boughs
+ * Custom GLSL Instanced Northern Spruce shader (shared across Near & Far LOD pools):
+ * - Vertex wind sway + bough-tip flutter
  * - Per-vertex inner-canopy occlusion (aOcclusion) + bark/foliage mask (aPartMask)
- * - Snow blanket accumulation mask on upward-facing needles (worldNormal.y + noise breakup)
- * - Calibrated HDR wrap lighting, warm sunset rim translucency, dual-zone night headlamp, and Mie height fog
+ * - Snow blanket accumulation mask on upper boughs (normal.y + noise breakup)
+ * - Reacts to Sun, 12 analytical Night Piste Streetlamps, Helmet Headlamp, and shared Mie height fog
  */
 export function createSpruceMaterial(atmo: AtmosphereUniforms): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -25,6 +25,8 @@ export function createSpruceMaterial(atmo: AtmosphereUniforms): THREE.ShaderMate
       uHeadlampPos: atmo.uHeadlampPos,
       uHeadlampDir: atmo.uHeadlampDir,
       uHeadlampIntensity: atmo.uHeadlampIntensity,
+      uLampPos: atmo.uLampPos,
+      uLampCount: atmo.uLampCount,
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
@@ -54,7 +56,6 @@ export function createSpruceMaterial(atmo: AtmosphereUniforms): THREE.ShaderMate
         vec3 pos = position;
         vec3 instOrigin = (modelMatrix * instMat * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 
-        // Soft alpine wind sway scaling quadratically with tree height + subtle bough-tip flutter
         float heightNorm = clamp(pos.y / 11.2, 0.0, 1.0);
         float swayPhase = uTime * 1.55 + instOrigin.x * 0.17 + instOrigin.z * 0.13;
         float gust = sin(swayPhase) * 0.65 + sin(swayPhase * 2.1 + 1.2) * 0.35;
@@ -87,6 +88,8 @@ export function createSpruceMaterial(atmo: AtmosphereUniforms): THREE.ShaderMate
       uniform vec3 uHeadlampPos;
       uniform vec3 uHeadlampDir;
       uniform float uHeadlampIntensity;
+      uniform vec4 uLampPos[MAX_LAMPS];
+      uniform float uLampCount;
 
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
@@ -102,16 +105,15 @@ export function createSpruceMaterial(atmo: AtmosphereUniforms): THREE.ShaderMate
         vec3 L = normalize(uSunDir);
         vec3 V = normalize(cameraPosition - vWorldPos);
 
-        // Organic bark & boreal needle texture breakup
+        // Bark vertical fissures vs dense boreal pine needles
+        float barkGrain = valueNoise2(vec2(vWorldPos.x * 8.0 + vWorldPos.z * 8.0, vLocalY * 2.4));
         float nCoarse = valueNoise2(vWorldPos.xz * 1.65 + vec2(vLocalY * 1.2));
         float nFine = valueNoise2(vWorldPos.xz * 5.2 - vec2(vLocalY * 3.1));
         float detail = nCoarse * 0.65 + nFine * 0.35;
 
-        vec3 barkCol = vec3(0.068, 0.045, 0.034) * (0.76 + 0.48 * detail);
-        // Deep Nordic boreal pine green-blue needles with per-instance tint
+        vec3 barkCol = vec3(0.068, 0.044, 0.032) * (0.65 + 0.65 * barkGrain);
         vec3 needleCol = vec3(0.026, 0.066, 0.048) * vInstColor * (0.72 + 0.56 * detail);
 
-        // Thick realistic snow cushions clinging to upper bough surfaces (normal.y + outer tip bias)
         float snowThreshold = 0.24 + (detail - 0.5) * 0.30;
         float snowMask = smoothstep(snowThreshold, snowThreshold + 0.30, N.y) * vPartMask;
         snowMask *= smoothstep(0.32, 0.78, vOcclusion);
@@ -121,7 +123,6 @@ export function createSpruceMaterial(atmo: AtmosphereUniforms): THREE.ShaderMate
         vec3 snowAlbedo = vec3(0.90, 0.94, 0.99);
         vec3 albedo = mix(baseAlbedo, snowAlbedo, snowMask);
 
-        // Combine vertical self-shadowing with inner-bough occlusion so silhouettes have deep 3D volume
         float heightAO = mix(0.45, 1.0, clamp(vLocalY / 8.0, 0.0, 1.0));
         float treeAO = mix(0.38, 1.0, vOcclusion) * heightAO;
 
@@ -129,18 +130,23 @@ export function createSpruceMaterial(atmo: AtmosphereUniforms): THREE.ShaderMate
         vec3 ambient = uSkyShadowColor * (0.52 + 0.46 * clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) * treeAO;
         vec3 sunLight = uSunColor * wrapDiff * 0.48 * treeAO;
 
-        // Warm sunlit rim translucency on frosted outer bough tips
         float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * max(dot(V, -L) * 0.5 + 0.5, 0.0);
         vec3 rimGlow = uSssColor * rim * (0.12 + 0.32 * snowMask) * vOcclusion;
 
-        // Night headlamp illumination
+        // Analytical Night Piste streetlamps + helmet headlamp
+        float streetMask = 0.0;
+        vec3 toStreet = vec3(0.0, 1.0, 0.0);
+        vec3 streetLight = evalStreetLamps(
+          vWorldPos, N, uLampPos, uLampCount, streetMask, toStreet
+        );
+
         float lampMask = 0.0;
         vec3 toLamp = vec3(0.0, 1.0, 0.0);
         vec3 lampLight = evalHeadlamp(
           vWorldPos, N, uHeadlampPos, uHeadlampDir, uHeadlampIntensity, lampMask, toLamp
         );
 
-        vec3 color = albedo * (ambient + sunLight + lampLight * treeAO) + rimGlow;
+        vec3 color = albedo * (ambient + sunLight + (streetLight + lampLight) * treeAO) + rimGlow;
 
         color = applyAlpineFog(
           color,
@@ -161,9 +167,8 @@ export function createSpruceMaterial(atmo: AtmosphereUniforms): THREE.ShaderMate
 }
 
 /**
- * Custom GLSL Instanced Alpine Rock shader:
- * Stratified craggy granite with dark crevices, snow-drift collar blending into ground at base,
- * and bright wind-packed snow resting naturally on horizontal ledges (normal.y).
+ * Custom GLSL Instanced Alpine Rock shader with stratified granite veins, base snow-drift skirt,
+ * snow caps on ledges, Night Piste streetlamps, and Mie height fog.
  */
 export function createAlpineRockMaterial(atmo: AtmosphereUniforms): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -179,6 +184,8 @@ export function createAlpineRockMaterial(atmo: AtmosphereUniforms): THREE.Shader
       uHeadlampPos: atmo.uHeadlampPos,
       uHeadlampDir: atmo.uHeadlampDir,
       uHeadlampIntensity: atmo.uHeadlampIntensity,
+      uLampPos: atmo.uLampPos,
+      uLampCount: atmo.uLampCount,
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorldPos;
@@ -217,6 +224,8 @@ export function createAlpineRockMaterial(atmo: AtmosphereUniforms): THREE.Shader
       uniform vec3 uHeadlampPos;
       uniform vec3 uHeadlampDir;
       uniform float uHeadlampIntensity;
+      uniform vec4 uLampPos[MAX_LAMPS];
+      uniform float uLampCount;
 
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
@@ -229,12 +238,10 @@ export function createAlpineRockMaterial(atmo: AtmosphereUniforms): THREE.Shader
         vec3 N = normalize(vWorldNormal);
         vec3 L = normalize(uSunDir);
 
-        // Stratified alpine granite fracture layers + grain
         float strata = sin(vWorldPos.y * 5.2 + valueNoise2(vWorldPos.xz * 1.1) * 3.4) * 0.5 + 0.5;
         float rockNoise = fbm2(vWorldPos.xz * 1.55 + vec2(vWorldPos.y * 2.1));
         vec3 granite = vec3(0.088, 0.102, 0.125) * vInstColor * (0.58 + 0.52 * rockNoise + 0.22 * strata);
 
-        // Snow cap on horizontal rock ledges + natural snowdrift skirt embedding rock base in snow
         float ledgeSnow = smoothstep(0.46, 0.70, N.y + (rockNoise - 0.5) * 0.28);
         float baseDrift = 1.0 - smoothstep(-0.08, 0.30 + rockNoise * 0.14, vLocalY);
         float snowMask = clamp(max(ledgeSnow, baseDrift * 0.85), 0.0, 1.0);
@@ -245,13 +252,17 @@ export function createAlpineRockMaterial(atmo: AtmosphereUniforms): THREE.Shader
         vec3 ambient = uSkyShadowColor * (0.56 + 0.42 * clamp(N.y, 0.0, 1.0)) * baseAO;
         vec3 sunLight = uSunColor * wrapDiff * 0.50 * baseAO;
 
+        float streetMask = 0.0;
+        vec3 toStreet = vec3(0.0, 1.0, 0.0);
+        vec3 streetLight = evalStreetLamps(vWorldPos, N, uLampPos, uLampCount, streetMask, toStreet);
+
         float lampMask = 0.0;
         vec3 toLamp = vec3(0.0, 1.0, 0.0);
         vec3 lampLight = evalHeadlamp(
           vWorldPos, N, uHeadlampPos, uHeadlampDir, uHeadlampIntensity, lampMask, toLamp
         );
 
-        vec3 color = albedo * (ambient + sunLight + lampLight);
+        vec3 color = albedo * (ambient + sunLight + streetLight + lampLight);
         color = applyAlpineFog(
           color, vWorldPos, cameraPosition, L,
           uFogColor, uSunMieColor, uFogDensity, uHeightFalloff, uMieStrength
@@ -263,8 +274,7 @@ export function createAlpineRockMaterial(atmo: AtmosphereUniforms): THREE.Shader
 }
 
 /**
- * Ground Contact Shadow (Ground AO) rendered directly beneath every spruce trunk,
- * boulder, wooden kicker, and lift pylon so zero objects float on the snow.
+ * Ground Contact Shadow (Ground AO) rendered under every spruce, rock, chalet, kicker, cannon, and pole.
  */
 export function createContactAoMaterial(atmo: AtmosphereUniforms): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -302,16 +312,12 @@ export function createContactAoMaterial(atmo: AtmosphereUniforms): THREE.ShaderM
         float r2 = dot(c, c);
         if (r2 > 1.0) discard;
 
-        // Concentrated dark core directly under trunk/rock + soft ambient penumbra
         float core = exp(-r2 * 4.2) * 0.45;
         float skirt = pow(1.0 - r2, 1.75) * 0.52;
         float alpha = clamp(core + skirt, 0.0, 0.80);
-
-        // Fade naturally into alpine distance fog
         float fogFade = exp(-vCamDist * uFogDensity * 1.15);
         alpha *= fogFade;
 
-        // Deep saturated alpine cobalt shadow (never muddy grey)
         vec3 shadowCol = uSkyShadowColor * 0.16;
         gl_FragColor = vec4(shadowCol, alpha);
       }
@@ -320,9 +326,7 @@ export function createContactAoMaterial(atmo: AtmosphereUniforms): THREE.ShaderM
 }
 
 /**
- * Instanced long directional cast conifer shadows stretched dynamically along -uSunDir.xz!
- * Delivers iconic Alpenglow long sapphire-blue tree shadows across the sunlit snow piste
- * in a single instanced draw call (zero shadow-map pass overhead!).
+ * Instanced long directional cast conifer shadows stretched dynamically along -uSunDir.xz.
  */
 export function createCastShadowMaterial(atmo: AtmosphereUniforms): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -343,27 +347,19 @@ export function createCastShadowMaterial(atmo: AtmosphereUniforms): THREE.Shader
       varying float vCamDist;
 
       void main() {
-        vUv = uv; // uv.x in [0..1] across width, uv.y in [0..1] from trunk base (0) to shadow tip (1)
-
-        // Extract world base position & scale stored in instanceMatrix
+        vUv = uv;
         vec3 basePos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         float treeScale = length(vec3(instanceMatrix[0][0], instanceMatrix[0][1], instanceMatrix[0][2]));
-        // Encoded surface slope tangent stored in column 1 (normal) so shadow hugs the slope!
         vec3 surfN = normalize(vec3(instanceMatrix[1][0], instanceMatrix[1][1], instanceMatrix[1][2]));
 
-        // Shadow stretches directly opposite the sun horizontal direction
         vec2 sunXZ = -normalize(uSunDir.xz + vec2(0.0001));
         vec2 rightXZ = vec2(-sunXZ.y, sunXZ.x);
 
-        // Shadow length inversely proportional to sun elevation (dramatic long shadows in Alpenglow!)
         float sunElev = clamp(uSunDir.y, 0.14, 0.72);
         float shadowLen = clamp((treeScale * 8.2) / (sunElev * 2.2), 5.0, 26.0);
         float shadowHalfW = treeScale * 2.2;
 
-        // Local quad coordinates: position.x in [-0.5..0.5], position.z in [0..1]
         vec2 offsetXZ = rightXZ * (position.x * shadowHalfW * 2.0) + sunXZ * (position.z * shadowLen);
-
-        // Project shadow offset onto local terrain plane defined by surfN so shadow stays flush with snow!
         float dy = -(offsetXZ.x * surfN.x + offsetXZ.y * surfN.z) / max(surfN.y, 0.35);
         vec3 worldPos = basePos + vec3(offsetXZ.x, dy + 0.12, offsetXZ.y);
 
@@ -380,22 +376,17 @@ export function createCastShadowMaterial(atmo: AtmosphereUniforms): THREE.Shader
       varying float vCamDist;
 
       void main() {
-        float t = vUv.y; // 0 = trunk base, 1 = spire tip
-        float x = abs(vUv.x - 0.5) * 2.0; // 0 at center spine, 1 at edge
+        float t = vUv.y;
+        float x = abs(vUv.x - 0.5) * 2.0;
 
-        // Organic tiered conifer silhouette width envelope tapering toward spire tip
         float boughNotch = 0.84 + 0.16 * sin(t * 24.0);
         float maxW = mix(0.88, 0.04, pow(t, 0.85)) * boughNotch;
-        // Narrow trunk notch at very bottom t < 0.08
         maxW = mix(0.28, maxW, smoothstep(0.0, 0.14, t));
 
-        // Soft penumbra grows wider toward the distant tip of the shadow
         float blur = mix(0.16, 0.42, t);
         float shape = 1.0 - smoothstep(maxW - blur, maxW + blur, x);
-        // Smooth fade at base & tip
         float lenFade = smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.75, 1.0, t));
 
-        // Scale shadow visibility with directional sunlight strength (strong in Alpenglow, subtle at Night)
         float sunLuma = dot(uSunColor, vec3(0.3, 0.5, 0.2));
         float sunStrength = smoothstep(0.05, 0.85, sunLuma);
         float fogFade = exp(-vCamDist * uFogDensity * 1.25);
@@ -403,7 +394,6 @@ export function createCastShadowMaterial(atmo: AtmosphereUniforms): THREE.Shader
         float alpha = shape * lenFade * sunStrength * fogFade * 0.44;
         if (alpha <= 0.004) discard;
 
-        // Deep saturated alpine cobalt shadow matching sky ambient
         vec3 shadowCol = uSkyShadowColor * 0.26;
         gl_FragColor = vec4(shadowCol, alpha);
       }
@@ -412,8 +402,9 @@ export function createCastShadowMaterial(atmo: AtmosphereUniforms): THREE.Shader
 }
 
 /**
- * Custom GLSL shader for wooden ski kickers, orange piste poles, steel lift pylons, and finish banner.
- * Shares exact Mie height fog + dual-zone night headlamp illumination with the snow terrain.
+ * Custom GLSL shader for wooden kickers, safety nets, lift pylons, snow cannons, streetlamp masts,
+ * and alpine timber chalets with HDR emissive elements (aEmissiveMask > 0 for glowing lamp bulbs
+ * and cozy warm golden chalet windows picked up cleanly by Selective Bloom!).
  */
 export function createAlpinePropMaterial(
   atmo: AtmosphereUniforms,
@@ -422,11 +413,20 @@ export function createAlpinePropMaterial(
     snowTop?: number;
     emissive?: number;
     vertexColors?: boolean;
+    useEmissiveAttr?: boolean;
+    alphaGrid?: boolean;
+    doubleSide?: boolean;
   } = {}
 ): THREE.ShaderMaterial {
   const baseCol = options.baseColor ?? new THREE.Color(0xffffff);
   return new THREE.ShaderMaterial({
     vertexColors: options.vertexColors ?? false,
+    transparent: options.alphaGrid ?? false,
+    side: options.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+    defines: {
+      ...(options.useEmissiveAttr ? { USE_EMISSIVE_ATTR: 1 } : {}),
+      ...(options.alphaGrid ? { USE_ALPHA_GRID: 1 } : {}),
+    },
     uniforms: {
       uBaseColor: { value: baseCol },
       uSnowTop: { value: options.snowTop ?? 0.35 },
@@ -442,15 +442,26 @@ export function createAlpinePropMaterial(
       uHeadlampPos: atmo.uHeadlampPos,
       uHeadlampDir: atmo.uHeadlampDir,
       uHeadlampIntensity: atmo.uHeadlampIntensity,
+      uLampPos: atmo.uLampPos,
+      uLampCount: atmo.uLampCount,
     },
     vertexShader: /* glsl */ `
+      #ifdef USE_EMISSIVE_ATTR
+        attribute float aEmissive;
+      #endif
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       varying vec3 vColor;
       varying vec2 vUv;
+      varying float vEmissive;
 
       void main() {
         vUv = uv;
+        #ifdef USE_EMISSIVE_ATTR
+          vEmissive = aEmissive;
+        #else
+          vEmissive = 0.0;
+        #endif
         #ifdef USE_COLOR
           vColor = color;
         #else
@@ -485,11 +496,14 @@ export function createAlpinePropMaterial(
       uniform vec3 uHeadlampPos;
       uniform vec3 uHeadlampDir;
       uniform float uHeadlampIntensity;
+      uniform vec4 uLampPos[MAX_LAMPS];
+      uniform float uLampCount;
 
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       varying vec3 vColor;
       varying vec2 vUv;
+      varying float vEmissive;
 
       ${ALPINE_COMMON_GLSL}
 
@@ -497,9 +511,29 @@ export function createAlpinePropMaterial(
         vec3 N = normalize(vWorldNormal);
         vec3 L = normalize(uSunDir);
 
+        float alpha = 1.0;
+        #ifdef USE_ALPHA_GRID
+          // Orange B-Net safety fence mesh grid pattern (keeps support poles opaque via vUv.y > 0.99)
+          if (vUv.y < 0.98) {
+            vec2 g = fract(vUv * vec2(26.0, 9.0));
+            float line = max(
+              smoothstep(0.16, 0.05, min(g.x, 1.0 - g.x)),
+              smoothstep(0.18, 0.05, min(g.y, 1.0 - g.y))
+            );
+            // Solid top & bottom safety tape bands
+            float tape = step(0.86, vUv.y) + step(vUv.y, 0.12);
+            alpha = clamp(max(line * 0.85, tape), 0.0, 1.0);
+            if (alpha < 0.15) discard;
+          }
+        #endif
+
         vec3 albedo = uBaseColor * vColor;
-        if (uSnowTop > 0.01) {
-          float sMask = smoothstep(0.68, 0.9, N.y) * uSnowTop;
+        // Subtle procedural timber / metal grain variation
+        float grain = 0.90 + 0.18 * valueNoise2(vWorldPos.xz * 2.8 + vec2(vWorldPos.y * 4.5));
+        albedo *= mix(grain, 1.0, clamp(vEmissive, 0.0, 1.0));
+
+        if (uSnowTop > 0.01 && vEmissive < 0.1) {
+          float sMask = smoothstep(0.66, 0.88, N.y) * uSnowTop;
           albedo = mix(albedo, vec3(0.91, 0.95, 0.99), sMask);
         }
 
@@ -507,27 +541,96 @@ export function createAlpinePropMaterial(
         vec3 ambient = uSkyShadowColor * 0.62;
         vec3 sunLight = uSunColor * wrapDiff * 0.52;
 
+        float streetMask = 0.0;
+        vec3 toStreet = vec3(0.0, 1.0, 0.0);
+        vec3 streetLight = evalStreetLamps(vWorldPos, N, uLampPos, uLampCount, streetMask, toStreet);
+
         float lampMask = 0.0;
         vec3 toLamp = vec3(0.0, 1.0, 0.0);
         vec3 lampLight = evalHeadlamp(
           vWorldPos, N, uHeadlampPos, uHeadlampDir, uHeadlampIntensity, lampMask, toLamp
         );
 
-        vec3 color = albedo * (ambient + sunLight + lampLight) + albedo * uEmissive;
+        // Emissive HDR glow (glowing chalet warm windows & blazing Night Piste streetlamp bulbs!)
+        float totalEmissive = uEmissive + vEmissive;
+        vec3 color = albedo * (ambient + sunLight + streetLight + lampLight) + albedo * totalEmissive;
+
         color = applyAlpineFog(
           color, vWorldPos, cameraPosition, L,
           uFogColor, uSunMieColor, uFogDensity, uHeightFalloff, uMieStrength
         );
-        gl_FragColor = vec4(color, 1.0);
+        gl_FragColor = vec4(color, alpha);
       }
     `,
   });
 }
 
 /**
- * Multi-layered Fractal Alpine Mountain Range Shader:
- * Renders dramatic jagged granite cliffs, snow-filled couloirs, rose-gold sunset Alpenglow
- * glowing along high sunlit ridges, and seamless Henyey-Greenstein Mie aerial perspective!
+ * Instanced translucent additive volumetric light cones hanging under Night Piste floodlight masts
+ * so every streetlamp visibly projects a warm golden beam through the freezing night alpine mist!
+ */
+export function createStreetLampConeMaterial(atmo: AtmosphereUniforms): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: atmo.uTime,
+      uFogDensity: atmo.uFogDensity,
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      varying float vCamDist;
+
+      void main() {
+        vUv = uv; // uv.y = 1 at bulb apex, 0 at snow base
+        vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
+        vec4 mvPos = viewMatrix * worldPos;
+        vViewPos = -mvPos.xyz;
+        vNormalView = normalize(mat3(viewMatrix) * mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+        vCamDist = length(vViewPos);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uFogDensity;
+
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      varying float vCamDist;
+
+      void main() {
+        // vUv.y = 1 near luminaire bulb -> 0 near snow surface
+        float topFade = smoothstep(1.0, 0.86, vUv.y);
+        float bottomFade = smoothstep(0.0, 0.55, vUv.y);
+        float heightCurve = pow(vUv.y, 1.45);
+
+        vec3 V = normalize(vViewPos);
+        float edge = abs(dot(normalize(vNormalView), V));
+        float softEdge = pow(edge, 1.55);
+
+        // Fade smoothly right next to camera lens & into distant horizon fog
+        float nearFade = smoothstep(3.5, 11.0, vCamDist);
+        float farFade = exp(-vCamDist * uFogDensity * 0.95) * (1.0 - smoothstep(170.0, 260.0, vCamDist));
+
+        float alpha = topFade * bottomFade * (0.28 + 0.72 * heightCurve) * softEdge * nearFade * farFade * 0.19;
+        if (alpha <= 0.002) discard;
+
+        // Warm sodium-amber top fading gently to cool frosted mist below
+        vec3 beamCol = mix(vec3(0.76, 0.88, 1.05), vec3(1.45, 1.06, 0.62), vUv.y);
+        gl_FragColor = vec4(beamCol * alpha * 1.4, alpha);
+      }
+    `,
+  });
+}
+
+/**
+ * Multi-layered Fractal Alpine Mountain Range Shader.
  */
 export function createAlpinePeaksMaterial(atmo: AtmosphereUniforms): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -542,7 +645,7 @@ export function createAlpinePeaksMaterial(atmo: AtmosphereUniforms): THREE.Shade
       uMieStrength: atmo.uMieStrength,
     },
     vertexShader: /* glsl */ `
-      attribute float aRangeLayer; // 0 = nearer mid-range ridge, 1 = distant high Alps massif
+      attribute float aRangeLayer;
 
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
@@ -581,11 +684,9 @@ export function createAlpinePeaksMaterial(atmo: AtmosphereUniforms): THREE.Shade
         vec3 rel = vWorldPos - cameraPosition;
         vec3 viewDir = normalize(rel);
 
-        // Multi-frequency rocky couloir & snow-arête detail
         float ridgeNoise = fbm2(vWorldPos.xz * 0.011 + vec2(vElev * 0.015));
         float fineCrag = valueNoise2(vWorldPos.xz * 0.036);
 
-        // Exposed steep dark granite faces vs snow-packed alpine ledges & high glacial crests
         float elevBoost = smoothstep(45.0, 210.0, vElev) * 0.24;
         float snowLine = smoothstep(0.32, 0.62, N.y + (ridgeNoise - 0.45) * 0.42 + (fineCrag - 0.5) * 0.16 + elevBoost);
 
@@ -596,13 +697,11 @@ export function createAlpinePeaksMaterial(atmo: AtmosphereUniforms): THREE.Shade
         float ndl = max(dot(N, L), 0.0);
         float wrap = clamp((dot(N, L) + 0.16) / 1.16, 0.0, 1.0);
 
-        // Iconic rose-gold Alpenglow kissing upper sunlit alpine peaks!
         float peakGlowMask = smoothstep(65.0, 215.0, vElev) * smoothstep(0.05, 0.55, ndl);
         vec3 alpenglow = uSssColor * peakGlowMask * 0.92;
 
         vec3 color = albedo * (uSkyShadowColor * 0.78 + uSunColor * wrap * 0.48) + alpenglow;
 
-        // Smooth layered aerial perspective + Henyey-Greenstein Mie sun haze
         float sunCos = dot(viewDir, L);
         float mieMix = clamp(
           (miePhase(sunCos, 0.56) * 0.85 + miePhase(sunCos, 0.82) * 0.28) * uMieStrength,
@@ -611,7 +710,6 @@ export function createAlpinePeaksMaterial(atmo: AtmosphereUniforms): THREE.Shade
         );
         vec3 aerialCol = mix(uFogColor, uSunMieColor, mieMix);
 
-        // Nearer range stays crisp & darker; far massif recedes softly; valley base melts completely into mist
         float layerFog = mix(0.28, 0.56, vLayer);
         float baseHaze = 1.0 - smoothstep(-60.0, 135.0, vElev);
         float fogAmount = clamp(layerFog + uFogDensity * 48.0 + baseHaze * 0.58, 0.0, 0.985);

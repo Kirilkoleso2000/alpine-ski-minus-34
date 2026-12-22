@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { GraphicsQuality } from '../core/types';
 
+export const VISOR_FLAKE_COUNT = 6;
+
 export interface PostProcessState {
   time: number;
   speedKmh: number;
@@ -9,22 +11,23 @@ export interface PostProcessState {
   bloomScale: number; // 0..1 user bloom intensity slider
   filmGrain: number; // 0..1 user film grain slider
   gogglesEnabled: boolean;
-  goggleFrost: number; // 0..1 dynamic powder spray + frost on lens corners
-  bloomStrength: number; // Weather preset base bloom strength
-  bloomThreshold: number; // Weather preset HDR threshold (> 1.0)
+  goggleFrost: number; // 0..1 delicate corner frost buildup
+  visorFlakes: THREE.Vector4[]; // 6 delicate wet snow specks/droplets (uvX, uvY, radius, alpha)
+  bloomStrength: number;
+  bloomThreshold: number;
   exposure: number;
   gradeTint: THREE.Color;
 }
 
 /**
  * Custom zero-allocation HDR WebGL2 optical post-processing pipeline:
- * 1. HalfFloatType multisampled scene RenderTarget
- * 2. Half-res Karis-averaged selective HDR bright extraction (catches snow sparkles >1.5, sun, headlamp)
- * 3. Two-level progressive separable Gaussian bloom pyramid (1/4 res crisp + 1/8 res wide halo on High)
- * 4. Unified GoPro optical composite: exact-corner Brown-Conrady barrel distortion, subtle realistic
- *    radial chromatic aberration (+ Near-Miss spike), peripheral radial motion blur (>65 km/h with
- *    crystal-sharp center), ACES Filmic tone mapping, dynamic film grain, soft vignette, and sleek
- *    toggleable ski-goggles frame with dynamic crystalline frost & powder splashes.
+ * 1. HalfFloatType multisampled scene RenderTarget (supports Dynamic Resolution Scaling!)
+ * 2. Half-res Karis-averaged selective HDR bright extraction (sun, snow sparkles, streetlamps, chalet windows)
+ * 3. Two-level progressive circular Gaussian bloom (1/4 + 1/8 on Ultra/High; 1/4 only on Performance)
+ * 4. Unified GoPro optical composite: exact-corner Brown-Conrady barrel distortion, delicate realistic
+ *    refracting wet snow specks & corner frost on visor (bleeds off with wind/melt in 2-4s),
+ *    subtle radial CA (+ Near-Miss spike), speed-driven peripheral radial motion blur (>65 km/h),
+ *    ACES Filmic tone mapping, dynamic film grain, soft vignette, and razor-thin ski-goggles frame.
  */
 export class AlpinePostProcessor {
   private readonly renderer: THREE.WebGLRenderer;
@@ -47,6 +50,7 @@ export class AlpinePostProcessor {
   private readonly texelSizeQ = new THREE.Vector2(1 / 320, 1 / 180);
   private readonly texelSizeE = new THREE.Vector2(1 / 160, 1 / 90);
   private quality: GraphicsQuality = 'high';
+  private readonly isSoftwareGpu: boolean;
 
   constructor(renderer: THREE.WebGLRenderer, width: number, height: number) {
     this.renderer = renderer;
@@ -54,10 +58,10 @@ export class AlpinePostProcessor {
     const gl = renderer.getContext();
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     const rendererStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
-    const isSoftwareGpu = /swiftshader|llvmpipe|software/i.test(rendererStr);
+    this.isSoftwareGpu = /swiftshader|llvmpipe|software/i.test(rendererStr);
 
     const maxSamples =
-      renderer.capabilities.isWebGL2 && !isSoftwareGpu
+      renderer.capabilities.isWebGL2 && !this.isSoftwareGpu
         ? Math.min(2, renderer.capabilities.maxSamples || 0)
         : 0;
 
@@ -120,7 +124,7 @@ export class AlpinePostProcessor {
       }
     `;
 
-    // 1. Karis-weighted 5-tap Selective HDR Bright Extraction (prevents firefly/square sparkle flicker)
+    // 1. Karis-weighted 5-tap Selective HDR Bright Extraction
     this.brightMat = new THREE.ShaderMaterial({
       depthTest: false,
       depthWrite: false,
@@ -170,7 +174,7 @@ export class AlpinePostProcessor {
       `,
     });
 
-    // 2. Smooth 9-tap Separable Gaussian Blur (reused across 1/4-res and 1/8-res pyramid levels)
+    // 2. Zero-Gap Smooth Separable Gaussian Blur (eliminates 3x3 dot-grid bloom halos)
     this.blurMat = new THREE.ShaderMaterial({
       depthTest: false,
       depthWrite: false,
@@ -195,7 +199,12 @@ export class AlpinePostProcessor {
       `,
     });
 
-    // 3. Unified Photorealistic GoPro Optical + Ski-Goggles + ACES Filmic Composite Shader
+    const initFlakes: THREE.Vector4[] = [];
+    for (let i = 0; i < VISOR_FLAKE_COUNT; i++) {
+      initFlakes.push(new THREE.Vector4(0, 0, 0.01, 0));
+    }
+
+    // 3. Unified GoPro Optical + Delicate Visor Snow + ACES Filmic Composite Shader
     this.compositeMat = new THREE.ShaderMaterial({
       depthTest: false,
       depthWrite: false,
@@ -204,27 +213,30 @@ export class AlpinePostProcessor {
         tBloomTight: { value: this.blurQ2.texture },
         tBloomWide: { value: this.blurE2.texture },
         uHasWideBloom: { value: 1.0 },
-        uHighQuality: { value: 1.0 },
+        uBlurTier: { value: 1.0 }, // 0 = Performance (4 taps), 1 = High (6 taps), 2 = Ultra (8 taps)
         uAspect: { value: width / Math.max(1, height) },
         uTime: { value: 0 },
         uDistortion: { value: 0.55 },
         uMotionBlur: { value: 0 },
         uChromatic: { value: 0.001 },
         uBloomStrength: { value: 0.48 },
-        uFilmGrain: { value: 0.35 },
+        uFilmGrain: { value: 0.32 },
         uExposure: { value: 1.02 },
         uGradeTint: { value: new THREE.Color(1, 1, 1) },
         uGogglesEnabled: { value: 1.0 },
         uGoggleFrost: { value: 0.0 },
+        uVisorFlakes: { value: initFlakes },
         uNearMissFlash: { value: 0.0 },
       },
       vertexShader: fullScreenVert,
       fragmentShader: /* glsl */ `
+        #define FLAKE_COUNT ${VISOR_FLAKE_COUNT}
+
         uniform sampler2D tScene;
         uniform sampler2D tBloomTight;
         uniform sampler2D tBloomWide;
         uniform float uHasWideBloom;
-        uniform float uHighQuality;
+        uniform float uBlurTier;
         uniform float uAspect;
         uniform float uTime;
         uniform float uDistortion;
@@ -236,6 +248,7 @@ export class AlpinePostProcessor {
         uniform vec3 uGradeTint;
         uniform float uGogglesEnabled;
         uniform float uGoggleFrost;
+        uniform vec4 uVisorFlakes[FLAKE_COUNT]; // (uvX, uvY, radius, alpha)
         uniform float uNearMissFlash;
 
         varying vec2 vUv;
@@ -257,7 +270,6 @@ export class AlpinePostProcessor {
           );
         }
 
-        // Crisp ACES Filmic tone mapping
         vec3 acesFilmic(vec3 x) {
           const float a = 2.51;
           const float b = 0.03;
@@ -273,7 +285,6 @@ export class AlpinePostProcessor {
           return mix(lo, hi, step(vec3(0.0031308), c));
         }
 
-        // Brown-Conrady GoPro barrel distortion with exact corner zoom compensation (zero edge streaking)
         vec2 distortUv(vec2 uv, float k) {
           vec2 p = uv * 2.0 - 1.0;
           float scaleX = min(uAspect, 1.85) / 1.35;
@@ -296,40 +307,59 @@ export class AlpinePostProcessor {
           // 1. GoPro Wide-Angle Barrel Distortion
           vec2 baseUv = distortUv(vUv, uDistortion);
 
-          // 2. Dynamic Crystalline Ski-Goggles Frost & Powder Splashes (only near outer corners!)
-          float frostMask = 0.0;
-          float dropletMask = 0.0;
-          if (uGogglesEnabled > 0.5 && uGoggleFrost > 0.02) {
+          // 2. Delicate Realistic Snow & Corner Frost on Goggle Visor (never obstructs center view!)
+          float cornerFrost = 0.0;
+          float flakeFrost = 0.0;
+          float flakeSpec = 0.0;
+
+          if (uGogglesEnabled > 0.5) {
             vec2 fUv = vUv * vec2(uAspect, 1.0);
-            float n1 = frostNoise(fUv * 16.0);
-            float n2 = frostNoise(fUv * 42.0 + vec2(3.7, 8.1));
-            float crystal = n1 * 0.55 + n2 * 0.45;
 
-            // Frost crystals stay tightly tucked into lens corners and expand inward during hockey-stop sprays
-            float cornerStart = 0.82 - uGoggleFrost * 0.34;
-            float rimEdge = smoothstep(cornerStart, 1.18, r + (crystal - 0.5) * 0.26);
-            frostMask = clamp(rimEdge * uGoggleFrost * 1.15, 0.0, 0.85);
-
-            // Discrete frozen powder droplets speckled on the glass
-            vec2 dropCell = floor(fUv * 18.0);
-            vec2 dropFrac = fract(fUv * 18.0) - 0.5;
-            float dropRnd = hash12(dropCell);
-            if (dropRnd > 0.80) {
-              float dLen = length(dropFrac);
-              float dRad = 0.08 + (dropRnd - 0.80) * 0.58;
-              dropletMask = smoothstep(dRad, dRad * 0.42, dLen) * smoothstep(0.45, 0.85, r) * uGoggleFrost;
+            // Barely-perceptible ice frost tucked strictly into outer bezel corners
+            if (uGoggleFrost > 0.015) {
+              float n1 = frostNoise(fUv * 18.0);
+              float n2 = frostNoise(fUv * 48.0 + vec2(3.7, 8.1));
+              float crystal = n1 * 0.55 + n2 * 0.45;
+              float cornerStart = 0.90 - uGoggleFrost * 0.22;
+              float rimEdge = smoothstep(cornerStart, 1.24, r + (crystal - 0.5) * 0.24);
+              cornerFrost = clamp(rimEdge * uGoggleFrost * 0.72, 0.0, 0.52);
+              baseUv += (vec2(n1, n2) - 0.5) * (cornerFrost * 0.0085);
             }
 
-            // Crisp optical frost micro-refraction
-            vec2 refractOff = (vec2(n1, n2) - 0.5) * (frostMask * 0.011 + dropletMask * 0.016);
-            baseUv = clamp(baseUv + refractOff, vec2(0.001), vec2(0.999));
+            // 6 discrete tiny translucent refracting wet snowflakes / droplets on the visor!
+            vec2 aspectVec = vec2(uAspect, 1.0);
+            for (int i = 0; i < FLAKE_COUNT; i++) {
+              vec4 fl = uVisorFlakes[i];
+              if (fl.w <= 0.01) continue;
+              vec2 delta = (vUv - fl.xy) * aspectVec;
+              float d = length(delta);
+              float rad = fl.z;
+              if (d < rad * 1.45) {
+                // Organic slightly irregular wet snowflake/droplet rim
+                float ang = atan(delta.y, delta.x);
+                float wobble = 0.88 + 0.14 * sin(ang * 3.0 + float(i) * 2.1) + 0.08 * cos(ang * 5.0 - float(i));
+                float effR = rad * wobble;
+                float mask = smoothstep(effR, effR * 0.35, d) * fl.w;
+                if (mask > 0.005) {
+                  // Spherical convex optical refraction bending the world subtly through the wet drop
+                  vec2 dropN = delta / max(effR, 0.0001);
+                  baseUv -= dropN * (mask * 0.011);
+                  // Translucent icy crystal interior (delicate, lets background shine through!)
+                  flakeFrost = max(flakeFrost, mask * 0.28);
+                  // Crisp tiny specular highlight on upper rim of melting snow droplet
+                  float rimGlint = pow(clamp(dot(normalize(vec3(dropN, 0.65)), normalize(vec3(-0.35, 0.65, 0.7))), 0.0, 1.0), 18.0);
+                  flakeSpec += rimGlint * mask * 0.55;
+                }
+              }
+            }
+            baseUv = clamp(baseUv, vec2(0.001), vec2(0.999));
           }
 
-          // 3. Peripheral Radial Motion Blur (center 35% stays razor sharp; edges stream > 65 km/h)
+          // 3. Peripheral Radial Motion Blur (center 36% crystal sharp; outer edges stream > 65 km/h)
           float edgeMask = smoothstep(0.36, 1.15, r);
-          float blurAmt = uMotionBlur * edgeMask * 0.048;
+          float blurAmt = uMotionBlur * edgeMask * 0.052;
 
-          // 4. Subtle Photorealistic Radial Chromatic Aberration (+ punchy adrenaline flash on Near-Miss)
+          // 4. Subtle Photorealistic Radial Chromatic Aberration (+ adrenaline flash on Near-Miss)
           vec2 radialDir = centered / max(length(centered), 0.0001);
           float caShift = smoothstep(0.18, 1.25, r2) * (uChromatic + uNearMissFlash * 0.0095);
 
@@ -337,44 +367,46 @@ export class AlpinePostProcessor {
           if (blurAmt > 0.0008) {
             vec3 acc = vec3(0.0);
             float wSum = 0.0;
-            if (uHighQuality > 0.5) {
-              const int TAPS_HI = 8;
-              for (int i = 0; i < TAPS_HI; i++) {
-                float fi = float(i) / float(TAPS_HI - 1);
+            if (uBlurTier > 1.5) {
+              const int TAPS_U = 8;
+              for (int i = 0; i < TAPS_U; i++) {
+                float fi = float(i) / float(TAPS_U - 1);
                 float w = 1.0 - fi * 0.45;
                 vec2 tapUv = baseUv - centered * (fi * blurAmt);
-                vec2 uvR = clamp(tapUv + radialDir * caShift, vec2(0.001), vec2(0.999));
-                vec2 uvG = clamp(tapUv, vec2(0.001), vec2(0.999));
-                vec2 uvB = clamp(tapUv - radialDir * caShift, vec2(0.001), vec2(0.999));
-                acc.r += texture2D(tScene, uvR).r * w;
-                acc.g += texture2D(tScene, uvG).g * w;
-                acc.b += texture2D(tScene, uvB).b * w;
+                acc.r += texture2D(tScene, clamp(tapUv + radialDir * caShift, vec2(0.001), vec2(0.999))).r * w;
+                acc.g += texture2D(tScene, clamp(tapUv, vec2(0.001), vec2(0.999))).g * w;
+                acc.b += texture2D(tScene, clamp(tapUv - radialDir * caShift, vec2(0.001), vec2(0.999))).b * w;
+                wSum += w;
+              }
+            } else if (uBlurTier > 0.5) {
+              const int TAPS_H = 6;
+              for (int i = 0; i < TAPS_H; i++) {
+                float fi = float(i) / float(TAPS_H - 1);
+                float w = 1.0 - fi * 0.42;
+                vec2 tapUv = baseUv - centered * (fi * blurAmt);
+                acc.r += texture2D(tScene, clamp(tapUv + radialDir * caShift, vec2(0.001), vec2(0.999))).r * w;
+                acc.g += texture2D(tScene, clamp(tapUv, vec2(0.001), vec2(0.999))).g * w;
+                acc.b += texture2D(tScene, clamp(tapUv - radialDir * caShift, vec2(0.001), vec2(0.999))).b * w;
                 wSum += w;
               }
             } else {
-              const int TAPS_MED = 4;
-              for (int i = 0; i < TAPS_MED; i++) {
-                float fi = float(i) / float(TAPS_MED - 1);
-                float w = 1.0 - fi * 0.4;
+              const int TAPS_P = 4;
+              for (int i = 0; i < TAPS_P; i++) {
+                float fi = float(i) / float(TAPS_P - 1);
+                float w = 1.0 - fi * 0.38;
                 vec2 tapUv = baseUv - centered * (fi * blurAmt);
-                vec2 uvR = clamp(tapUv + radialDir * caShift, vec2(0.001), vec2(0.999));
-                vec2 uvG = clamp(tapUv, vec2(0.001), vec2(0.999));
-                vec2 uvB = clamp(tapUv - radialDir * caShift, vec2(0.001), vec2(0.999));
-                acc.r += texture2D(tScene, uvR).r * w;
-                acc.g += texture2D(tScene, uvG).g * w;
-                acc.b += texture2D(tScene, uvB).b * w;
+                acc.r += texture2D(tScene, clamp(tapUv + radialDir * caShift, vec2(0.001), vec2(0.999))).r * w;
+                acc.g += texture2D(tScene, clamp(tapUv, vec2(0.001), vec2(0.999))).g * w;
+                acc.b += texture2D(tScene, clamp(tapUv - radialDir * caShift, vec2(0.001), vec2(0.999))).b * w;
                 wSum += w;
               }
             }
             sceneColor = acc / wSum;
           } else {
-            vec2 uvR = clamp(baseUv + radialDir * caShift, vec2(0.001), vec2(0.999));
-            vec2 uvG = clamp(baseUv, vec2(0.001), vec2(0.999));
-            vec2 uvB = clamp(baseUv - radialDir * caShift, vec2(0.001), vec2(0.999));
             sceneColor = vec3(
-              texture2D(tScene, uvR).r,
-              texture2D(tScene, uvG).g,
-              texture2D(tScene, uvB).b
+              texture2D(tScene, clamp(baseUv + radialDir * caShift, vec2(0.001), vec2(0.999))).r,
+              texture2D(tScene, clamp(baseUv, vec2(0.001), vec2(0.999))).g,
+              texture2D(tScene, clamp(baseUv - radialDir * caShift, vec2(0.001), vec2(0.999))).b
             );
           }
 
@@ -388,47 +420,43 @@ export class AlpinePostProcessor {
           }
           vec3 hdr = sceneColor + bloom * uBloomStrength;
 
-          // Subtle Near-Miss adrenaline brightness punch & weather color grading
           hdr *= uExposure * (1.0 + uNearMissFlash * 0.14);
           hdr *= uGradeTint;
 
-          // 6. Ski-Goggles Anti-Reflective Lens Sheen & Dynamic Crystalline Frost (in HDR before ACES)
+          // 6. Delicate Visor Anti-Reflective Sheen, Translucent Snow Specks & Corner Frost
           if (uGogglesEnabled > 0.5) {
-            // Very subtle curved ski-goggle anti-reflective lens sheen in upper-right corner
-            float sheenArc = exp(-pow(length(centered - vec2(0.66, 0.78)) * 2.3, 2.0));
-            hdr += vec3(0.06, 0.09, 0.14) * sheenArc * 0.22;
+            float sheenArc = exp(-pow(length(centered - vec2(0.66, 0.78)) * 2.4, 2.0));
+            hdr += vec3(0.055, 0.085, 0.13) * sheenArc * 0.20;
 
-            if (frostMask > 0.001 || dropletMask > 0.001) {
-              vec3 frostTint = vec3(0.76, 0.86, 0.98) * (0.65 + dot(bloom, vec3(0.33)) * 0.65);
-              hdr = mix(hdr, frostTint, clamp(frostMask * 0.46 + dropletMask * 0.42, 0.0, 0.62));
+            float totalFrost = clamp(cornerFrost * 0.48 + flakeFrost, 0.0, 0.54);
+            if (totalFrost > 0.001 || flakeSpec > 0.001) {
+              vec3 frostTint = vec3(0.78, 0.88, 0.99) * (0.62 + dot(bloom, vec3(0.33)) * 0.55);
+              hdr = mix(hdr, frostTint, totalFrost);
+              hdr += vec3(0.95, 1.0, 1.12) * flakeSpec;
             }
           }
 
           // 7. ACES Filmic Tone Mapping
           vec3 color = acesFilmic(hdr);
 
-          // 8. Soft Natural Optical Vignette + Razor-Thin Sleek Ski-Goggles Frame (NO milky white ring!)
-          float lensVig = 1.0 - smoothstep(0.68, 1.52, r) * 0.26;
+          // 8. Soft Optical Vignette + Razor-Thin Sleek Ski-Goggles Frame
+          float lensVig = 1.0 - smoothstep(0.68, 1.52, r) * 0.25;
           color *= lensVig;
 
           if (uGogglesEnabled > 0.5) {
             vec2 gPos = abs(centered);
-            // Subtle ergonomic nose-bridge contour at very bottom center
             float noseBridge = exp(-pow(centered.x * 5.8, 2.0)) * smoothstep(-0.84, -1.03, centered.y) * 0.14;
             float superE = pow(pow(gPos.x * 0.995, 5.2) + pow(gPos.y * 1.015, 5.2), 1.0 / 5.2) + noseBridge;
-            // Thin dark rubberized outer bezel hugging only outer ~3-4% perimeter
-            float frameEdge = smoothstep(0.972, 1.028, superE);
-            // Barely perceptible dark-slate rim edge (0.008 linear -> subtle matte highlight, zero white halo!)
-            float microBevel = smoothstep(0.962, 0.974, superE) * (1.0 - frameEdge);
-            color += vec3(0.006, 0.008, 0.012) * microBevel;
+            float frameEdge = smoothstep(0.974, 1.028, superE);
+            float microBevel = smoothstep(0.964, 0.975, superE) * (1.0 - frameEdge);
+            color += vec3(0.005, 0.007, 0.011) * microBevel;
             color = mix(color, vec3(0.008, 0.011, 0.016), frameEdge * 0.94);
           }
 
-          // 9. Luminance-Weighted Dynamic Cinema Film Grain (controlled live by uFilmGrain slider)
+          // 9. Luminance-Weighted Dynamic Cinema Film Grain
           if (uFilmGrain > 0.001) {
             float gNoise = hash12(gl_FragCoord.xy + fract(uTime * 19.7) * 310.0) - 0.5;
             float luma = dot(color, vec3(0.299, 0.587, 0.114));
-            // Slightly cleaner in pure highlights, crisp organic cinema grain in midtones
             float grainWeight = mix(0.65, 1.0, 1.0 - luma * 0.45);
             color += gNoise * (uFilmGrain * 0.036) * grainWeight;
           }
@@ -447,8 +475,26 @@ export class AlpinePostProcessor {
 
   public setQuality(quality: GraphicsQuality): void {
     this.quality = quality;
-    this.compositeMat.uniforms.uHasWideBloom.value = quality === 'high' ? 1.0 : 0.0;
-    this.compositeMat.uniforms.uHighQuality.value = quality === 'high' ? 1.0 : 0.0;
+    this.compositeMat.uniforms.uHasWideBloom.value = quality === 'performance' ? 0.0 : 1.0;
+    this.compositeMat.uniforms.uBlurTier.value =
+      quality === 'ultra' ? 2.0 : quality === 'high' ? 1.0 : 0.0;
+
+    // Update MSAA sample count cleanly on hardware GPUs
+    if (this.renderer.capabilities.isWebGL2 && !this.isSoftwareGpu) {
+      const wantSamples = quality === 'performance' ? 0 : Math.min(2, this.renderer.capabilities.maxSamples || 0);
+      if (this.sceneTarget.samples !== wantSamples) {
+        const w = this.sceneTarget.width;
+        const h = this.sceneTarget.height;
+        this.sceneTarget.dispose();
+        this.sceneTarget = new THREE.WebGLRenderTarget(w, h, {
+          type: THREE.HalfFloatType,
+          minFilter: THREE.LinearFilter,
+          magFilter: THREE.LinearFilter,
+          depthBuffer: true,
+          samples: wantSamples,
+        });
+      }
+    }
   }
 
   public resize(width: number, height: number): void {
@@ -475,21 +521,18 @@ export class AlpinePostProcessor {
   }
 
   public render(scene: THREE.Scene, camera: THREE.Camera, state: PostProcessState): void {
-    // 1. Render main 3D scene into multisampled HalfFloatType HDR buffer
     this.renderer.setRenderTarget(this.sceneTarget);
     this.renderer.render(scene, camera);
 
     const effectiveBloom = state.bloomStrength * state.bloomScale;
 
     if (effectiveBloom > 0.004) {
-      // 2. Half-res Karis-averaged selective HDR bright pass
       this.brightMat.uniforms.tInput.value = this.sceneTarget.texture;
       this.brightMat.uniforms.uThreshold.value = state.bloomThreshold;
       this.quadMesh.material = this.brightMat;
       this.renderer.setRenderTarget(this.brightTarget);
       this.renderer.render(this.quadScene, this.quadCamera);
 
-      // 3. Quarter-res tight circular bloom (H -> V, 1.0x stride prevents grid artifacts)
       this.quadMesh.material = this.blurMat;
       this.blurMat.uniforms.tInput.value = this.brightTarget.texture;
       this.blurMat.uniforms.uDirection.value.set(this.texelSizeQ.x, 0);
@@ -501,8 +544,7 @@ export class AlpinePostProcessor {
       this.renderer.setRenderTarget(this.blurQ2);
       this.renderer.render(this.quadScene, this.quadCamera);
 
-      // 4. Eighth-res wide soft atmospheric bloom halo (High quality, seamless 1.0x stride)
-      if (this.quality === 'high') {
+      if (this.quality !== 'performance') {
         this.blurMat.uniforms.tInput.value = this.blurQ2.texture;
         this.blurMat.uniforms.uDirection.value.set(this.texelSizeE.x, 0);
         this.renderer.setRenderTarget(this.blurE1);
@@ -515,7 +557,6 @@ export class AlpinePostProcessor {
       }
     }
 
-    // 5. Unified optical composite to screen
     const speedBlur = Math.max(0, Math.min(1, (state.speedKmh - 65) / 68));
     const speedNorm = Math.max(0, Math.min(1, state.speedKmh / 130));
 
@@ -526,7 +567,6 @@ export class AlpinePostProcessor {
     cu.uTime.value = state.time;
     cu.uDistortion.value = state.distortion;
     cu.uMotionBlur.value = speedBlur;
-    // Crisp realistic GoPro glass CA (zero rainbow smearing on side trees!)
     cu.uChromatic.value = 0.00045 + speedNorm * 0.00155;
     cu.uBloomStrength.value = effectiveBloom;
     cu.uFilmGrain.value = state.filmGrain;
@@ -534,6 +574,7 @@ export class AlpinePostProcessor {
     cu.uGradeTint.value.copy(state.gradeTint);
     cu.uGogglesEnabled.value = state.gogglesEnabled ? 1.0 : 0.0;
     cu.uGoggleFrost.value = state.goggleFrost;
+    cu.uVisorFlakes.value = state.visorFlakes;
     cu.uNearMissFlash.value = state.nearMissFlash;
 
     this.quadMesh.material = this.compositeMat;
