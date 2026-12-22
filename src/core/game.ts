@@ -3,39 +3,52 @@ import { AlpineSoundEngine } from '../audio/soundEngine';
 import { HelmetCamera } from '../camera/helmetCamera';
 import { FirstPersonSkiRig } from '../camera/skiRig';
 import { SkiPhysics } from '../physics/skiPhysics';
-import { AlpinePostProcessor, PostProcessState } from '../shaders/postprocess';
+import {
+  AlpinePostProcessor,
+  PostProcessState,
+  VISOR_FLAKE_COUNT,
+} from '../shaders/postprocess';
 import { createAlpineSnowMaterial } from '../shaders/snow';
 import { SprintGhostManager } from '../ui/ghost';
-import { AlpineHud } from '../ui/hud';
+import { AlpineHud, PerfStatsSnapshot } from '../ui/hud';
 import { AlpineAtmosphere } from '../world/atmosphere';
 import { AlpineEnvironment } from '../world/environment';
 import { AlpineParticles } from '../world/particles';
+import { AlpinePbrAssets } from '../world/textures';
 import { AlpineTrack, TrackTerrainMesh } from '../world/track';
+import { TRACK_CONFIGS, TRACK_ORDER } from '../world/tracks';
 import { InputController } from './input';
 import { clamp } from './rng';
 import {
   GameMode,
   GameSettings,
   GameState,
+  GraphicsQuality,
   RunTelemetry,
-  SPRINT_DISTANCE_M,
-  SPRINT_SEED,
+  TrackId,
   WeatherPresetId,
 } from './types';
 
 const FIXED_DT = 1 / 120;
 
 /**
- * Main game coordinator tying together WebGL2 HDR post-processing, custom snow/foliage shaders,
- * deterministic alpine slope, fixed-timestep carving physics, helmet camera + 3D skis,
- * procedural Web Audio, Sprint Ghost replay, and minimalist sports HUD.
+ * Main game coordinator tying together:
+ * - Procedural PBR assets + PMREM Alpine Environment Map
+ * - 4 selectable tracks (including Floodlit Night Piste with hybrid 12-lamp GLSL + 3-PointLight pool)
+ * - WebGL2 HalfFloatType HDR post-processing + delicate wind-blown snow on visor
+ * - Fixed-timestep carving/ice/powder physics, landing & hockey-stop body animations, 3D snow chunks
+ * - 100% buttonless mobile gesture controls + desktop controls
+ * - Auto mobile GPU detection, 3-tier Quality presets, Dynamic Resolution Scaling (DRS), and FPS/DC monitor
  * Strictly zero per-frame object allocations inside the main render loop.
  */
 export class AlpineSkiGame {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
+  private readonly isSoftwareGpu: boolean;
+  private readonly isMobileDevice: boolean;
 
+  private readonly pbr: AlpinePbrAssets;
   private readonly track: AlpineTrack;
   private readonly atmosphere: AlpineAtmosphere;
   private readonly physics: SkiPhysics;
@@ -51,51 +64,50 @@ export class AlpineSkiGame {
   private readonly hud: AlpineHud;
 
   private state: GameState = 'menu';
+  private selectedTrackId: TrackId = 'alpenglow_ridge';
   private mode: GameMode = 'sprint';
-  private settings: GameSettings = {
-    focalMm: 18,
-    distortion: 0.55,
-    bloom: 0.78,
-    filmGrain: 0.32,
-    volume: 0.72,
-    gogglesEnabled: true,
-    quality: 'high',
-    weather: 'alpenglow',
-  };
+  private settings: GameSettings;
+
+  // Delicate snow-on-visor particle pool (6 pre-allocated Vector4s, zero per-frame allocs!)
+  private readonly visorFlakes: THREE.Vector4[] = [];
+  private readonly flakeAge = new Float32Array(VISOR_FLAKE_COUNT);
+  private readonly flakeLife = new Float32Array(VISOR_FLAKE_COUNT);
+  private readonly flakeRadius = new Float32Array(VISOR_FLAKE_COUNT);
+  private readonly flakeDirX = new Float32Array(VISOR_FLAKE_COUNT);
+  private readonly flakeDirY = new Float32Array(VISOR_FLAKE_COUNT);
+  private flakeCursor = 0;
+  private flakeSpawnAccum = 0;
 
   // Pre-allocated per-frame state bags (zero GC churn)
-  private readonly postState: PostProcessState = {
-    time: 0,
-    speedKmh: 0,
-    nearMissFlash: 0,
-    distortion: 0.55,
-    bloomScale: 0.78,
-    filmGrain: 0.32,
-    gogglesEnabled: true,
-    goggleFrost: 0,
-    bloomStrength: 0.48,
-    bloomThreshold: 1.16,
-    exposure: 1.02,
-    gradeTint: new THREE.Color(1, 1, 1),
-  };
-
+  private readonly postState: PostProcessState;
   private readonly telemetry: RunTelemetry = {
     speedKmh: 0,
     maxSpeedKmh: 0,
     elapsedSec: 0,
     distanceM: 0,
-    targetDistanceM: SPRINT_DISTANCE_M,
+    targetDistanceM: 2500,
     comboCount: 0,
     comboTimer: 0,
     nearMissTotal: 0,
     airtimeSec: 0,
     isAirborne: false,
     groomFactor: 1,
+    iceFactor: 0,
     carveIntensity: 0,
     brakeIntensity: 0,
     ghostDeltaSec: null,
     bestSprintSec: null,
   };
+  private readonly perfSnap: PerfStatsSnapshot = { fps: 60, drawCalls: 0, resScalePct: 100 };
+
+  // Dynamic Resolution Scaling (DRS) & FPS telemetry counters
+  private drsScale = 1.0;
+  private fpsFrameCount = 0;
+  private fpsAccumSec = 0;
+  private drsAccumFrames = 0;
+  private drsAccumSec = 0;
+  private lowFpsStreak = 0;
+  private highFpsStreak = 0;
 
   // Loop & run timers
   private rafId = 0;
@@ -111,7 +123,7 @@ export class AlpineSkiGame {
   private comboCount = 0;
   private comboTimer = 0;
   private nearMissTotal = 0;
-  private endlessRunSeed = 88412;
+  private endlessRunSeed = 91504;
 
   private readonly boundResize: () => void;
   private readonly boundVisibility: () => void;
@@ -125,19 +137,64 @@ export class AlpineSkiGame {
       powerPreference: 'high-performance',
       stencil: false,
     });
+
     const gl = this.renderer.getContext();
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     const gpuStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
-    const maxDpr = /swiftshader|llvmpipe|software/i.test(gpuStr) ? 1.0 : 1.5;
+    this.isSoftwareGpu = /swiftshader|llvmpipe|software/i.test(gpuStr);
+    this.isMobileDevice =
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') ||
+      (typeof navigator !== 'undefined' &&
+        navigator.maxTouchPoints > 0 &&
+        Math.min(window.innerWidth, window.innerHeight) < 920);
 
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
-    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    // Auto-select mobile-safe Performance preset on phones/tablets, High on desktop
+    const defaultQuality: GraphicsQuality = this.isMobileDevice ? 'performance' : 'high';
+    this.settings = {
+      focalMm: 18,
+      distortion: 0.55,
+      bloom: 0.78,
+      filmGrain: 0.30,
+      volume: 0.72,
+      gogglesEnabled: true,
+      quality: defaultQuality,
+      drsEnabled: true,
+      showPerfStats: false,
+      touchSensitivity: 1.0,
+      weather: TRACK_CONFIGS[this.selectedTrackId].defaultWeather,
+    };
+
+    for (let i = 0; i < VISOR_FLAKE_COUNT; i++) {
+      this.visorFlakes.push(new THREE.Vector4(0, 0, 0.01, 0));
+      this.flakeAge[i] = 99;
+      this.flakeLife[i] = 1;
+    }
+
+    this.postState = {
+      time: 0,
+      speedKmh: 0,
+      nearMissFlash: 0,
+      distortion: this.settings.distortion,
+      bloomScale: this.settings.bloom,
+      filmGrain: this.settings.filmGrain,
+      gogglesEnabled: this.settings.gogglesEnabled,
+      goggleFrost: 0,
+      visorFlakes: this.visorFlakes,
+      bloomStrength: 0.48,
+      bloomThreshold: 1.16,
+      exposure: 1.02,
+      gradeTint: new THREE.Color(1, 1, 1),
+    };
+
     this.renderer.toneMapping = THREE.NoToneMapping; // ACES Filmic applied once in final optical composite
-
     this.scene = new THREE.Scene();
 
+    // Procedural PBR textures & PMREM Alpine IBL reflections
+    this.pbr = new AlpinePbrAssets(this.renderer);
+    this.scene.environment = this.pbr.envMap;
+
     // Core world & rendering subsystems
-    this.track = new AlpineTrack(SPRINT_SEED);
+    this.track = new AlpineTrack(this.selectedTrackId);
     this.atmosphere = new AlpineAtmosphere();
     this.atmosphere.addToScene(this.scene);
 
@@ -146,7 +203,7 @@ export class AlpineSkiGame {
     this.helmetCam.addToScene(this.scene);
     this.scene.add(this.helmetCam.camera);
 
-    this.skiRig = new FirstPersonSkiRig();
+    this.skiRig = new FirstPersonSkiRig(this.pbr);
     this.skiRig.attachToCamera(this.helmetCam.camera);
 
     const snowMat = createAlpineSnowMaterial(
@@ -167,9 +224,14 @@ export class AlpineSkiGame {
     this.ghost = new SprintGhostManager();
     this.scene.add(this.ghost.meshGroup);
 
-    const drawBufW = Math.floor(window.innerWidth * this.renderer.getPixelRatio());
-    const drawBufH = Math.floor(window.innerHeight * this.renderer.getPixelRatio());
-    this.postProcessor = new AlpinePostProcessor(this.renderer, drawBufW, drawBufH);
+    const initDpr = this.computeEffectiveDpr();
+    this.renderer.setPixelRatio(initDpr);
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.postProcessor = new AlpinePostProcessor(
+      this.renderer,
+      Math.floor(window.innerWidth * initDpr),
+      Math.floor(window.innerHeight * initDpr)
+    );
 
     this.sound = new AlpineSoundEngine();
     this.sound.setVolume(this.settings.volume);
@@ -177,38 +239,42 @@ export class AlpineSkiGame {
     this.input = new InputController(canvas, {
       onRestart: () => {
         if (this.state !== 'menu') {
-          this.startRun(this.mode);
+          this.startRun(this.selectedTrackId);
         }
       },
       onTogglePause: () => this.togglePause(),
       onCycleWeather: () => this.cycleWeather(),
       onAnyInteraction: () => this.sound.unlock(),
+      onFirstTouch: () => this.hud.dismissGestureHint(),
     });
+    this.input.touchSensitivity = this.settings.touchSensitivity;
 
-    this.hud = new AlpineHud(uiRoot, this.settings, this.mode, {
-      onStartRun: (mode) => this.startRun(mode),
-      onResume: () => this.resumeRun(),
-      onRestart: () => this.startRun(this.mode),
-      onTogglePause: () => this.togglePause(),
-      onCycleWeather: () => this.cycleWeather(),
-      onSelectWeather: (w) => this.setWeather(w),
-      onSelectMode: (m) => {
-        this.mode = m;
-        this.hud.syncModeButtons(m);
-        if (this.state === 'paused') {
-          this.startRun(m);
-        }
-      },
-      onSettingsChange: (patch) => this.updateSettings(patch),
-    });
+    this.hud = new AlpineHud(
+      uiRoot,
+      this.settings,
+      this.selectedTrackId,
+      this.input.isTouchDevice || this.isMobileDevice,
+      this.collectTrackBestTimes(),
+      {
+        onStartRun: (trackId) => this.startRun(trackId),
+        onSelectTrack: (trackId) => this.previewTrackInMenu(trackId),
+        onResume: () => this.resumeRun(),
+        onRestart: () => this.startRun(this.selectedTrackId),
+        onTogglePause: () => this.togglePause(),
+        onCycleWeather: () => this.cycleWeather(),
+        onSelectWeather: (w) => this.setWeather(w),
+        onSettingsChange: (patch) => this.updateSettings(patch),
+      }
+    );
 
-    // Initialize world for live scenic title flyover
+    // Apply initial quality tier & initialize live scenic menu flyover
+    this.applyQuality(this.settings.quality);
     this.atmosphere.setPreset(this.settings.weather, true);
     this.physics.reset(this.track);
     this.terrain.forceRebuild(this.track, 0);
-    this.environment.reset(this.track, this.mode, 0);
+    this.environment.reset(this.track, 0);
     this.particles.reset(0, 2, 0);
-    this.hud.setState('menu', this.ghost.bestTimeSec);
+    this.hud.setState('menu', this.selectedTrackId, this.ghost.bestTimeSec);
     this.skiRig.group.visible = false;
 
     this.boundResize = () => this.handleResize();
@@ -224,25 +290,82 @@ export class AlpineSkiGame {
     this.rafId = requestAnimationFrame((now) => this.frame(now));
   }
 
-  private startRun(mode: GameMode): void {
-    this.sound.unlock();
-    this.mode = mode;
-    this.hud.syncModeButtons(mode);
+  private collectTrackBestTimes(): Record<TrackId, number | null> {
+    const map = {} as Record<TrackId, number | null>;
+    for (const id of TRACK_ORDER) {
+      map[id] = this.ghost.getBestTimeForTrack(id);
+    }
+    return map;
+  }
 
-    // Deterministic seed for Sprint 2.5km (fair Ghost competition); fresh alpine seed for Endless
-    if (mode === 'sprint') {
-      this.track.reseed(SPRINT_SEED);
+  private computeEffectiveDpr(): number {
+    if (this.isSoftwareGpu) return 1.0;
+    const rawDpr = window.devicePixelRatio || 1;
+    let cap = 1.5;
+    if (this.isMobileDevice) {
+      cap =
+        this.settings.quality === 'ultra'
+          ? 1.5
+          : this.settings.quality === 'high'
+            ? 1.4
+            : 1.25;
+    } else {
+      cap =
+        this.settings.quality === 'ultra'
+          ? 2.0
+          : this.settings.quality === 'high'
+            ? 1.5
+            : 1.1;
+    }
+    return Math.min(rawDpr, cap);
+  }
+
+  private previewTrackInMenu(trackId: TrackId): void {
+    this.selectedTrackId = trackId;
+    const cfg = TRACK_CONFIGS[trackId];
+    this.mode = cfg.mode;
+    this.settings.weather = cfg.defaultWeather;
+    this.atmosphere.setPreset(cfg.defaultWeather, false);
+    this.hud.syncWeatherUI(cfg.defaultWeather);
+    this.hud.syncTrackUI(trackId);
+
+    this.track.configure(trackId, cfg.seed);
+    this.ghost.selectTrack(trackId);
+    this.menuFlyZ = 0;
+    this.terrain.forceRebuild(this.track, 0);
+    this.environment.reset(this.track, 0);
+  }
+
+  private startRun(trackId: TrackId): void {
+    this.sound.unlock();
+    const trackChanged = trackId !== this.selectedTrackId;
+    this.selectedTrackId = trackId;
+    const cfg = TRACK_CONFIGS[trackId];
+    this.mode = cfg.mode;
+
+    // Auto-adopt track's signature weather when switching tracks (user can always override with [L])
+    if (trackChanged) {
+      this.settings.weather = cfg.defaultWeather;
+      this.atmosphere.setPreset(cfg.defaultWeather, true);
+      this.hud.syncWeatherUI(cfg.defaultWeather);
+    }
+    this.hud.syncTrackUI(trackId);
+
+    // Deterministic seed for Sprint 2.5km tracks (fair Ghost competition); fresh seed for Endless
+    if (cfg.mode === 'sprint') {
+      this.track.configure(trackId, cfg.seed);
     } else {
       this.endlessRunSeed = (this.endlessRunSeed + 7919) >>> 0;
-      this.track.reseed(this.endlessRunSeed);
+      this.track.configure(trackId, this.endlessRunSeed);
     }
 
     this.physics.reset(this.track);
     this.helmetCam.reset(this.physics);
     this.terrain.forceRebuild(this.track, this.physics.z);
-    this.environment.reset(this.track, this.mode, this.physics.z);
+    this.environment.reset(this.track, this.physics.z);
     this.particles.reset(this.physics.x, this.physics.y + 1.6, this.physics.z);
-    this.ghost.startRun(mode === 'sprint');
+    this.ghost.startRun(trackId, cfg.mode === 'sprint');
+    this.clearVisorFlakes();
 
     this.runElapsed = 0;
     this.physicsAccum = 0;
@@ -256,7 +379,8 @@ export class AlpineSkiGame {
     this.skiRig.group.visible = true;
     this.state = 'playing';
     this.sound.setMuted(false);
-    this.hud.setState('playing', this.ghost.bestTimeSec);
+    this.hud.setState('playing', this.selectedTrackId, this.ghost.bestTimeSec);
+    this.hud.showFirstRunGestureHint();
   }
 
   private togglePause(): void {
@@ -264,12 +388,12 @@ export class AlpineSkiGame {
       this.state = 'paused';
       this.input.resetAll();
       this.sound.setMuted(true);
-      this.hud.setState('paused', this.ghost.bestTimeSec);
+      this.hud.setState('paused', this.selectedTrackId, this.ghost.bestTimeSec);
     } else if (this.state === 'paused') {
       this.resumeRun();
     } else if (this.state === 'finished' || this.state === 'crashed') {
       this.state = 'paused';
-      this.hud.setState('paused', this.ghost.bestTimeSec);
+      this.hud.setState('paused', this.selectedTrackId, this.ghost.bestTimeSec);
     }
   }
 
@@ -279,7 +403,7 @@ export class AlpineSkiGame {
     this.state = 'playing';
     this.sound.setMuted(false);
     this.lastNow = performance.now();
-    this.hud.setState('playing', this.ghost.bestTimeSec);
+    this.hud.setState('playing', this.selectedTrackId, this.ghost.bestTimeSec);
   }
 
   private cycleWeather(): void {
@@ -299,6 +423,9 @@ export class AlpineSkiGame {
     if (patch.volume !== undefined) {
       this.sound.setVolume(patch.volume);
     }
+    if (patch.touchSensitivity !== undefined) {
+      this.input.touchSensitivity = patch.touchSensitivity;
+    }
     if (patch.weather !== undefined) {
       this.atmosphere.setPreset(patch.weather, false);
       this.hud.syncWeatherUI(patch.weather);
@@ -306,29 +433,177 @@ export class AlpineSkiGame {
     if (patch.quality !== undefined) {
       this.applyQuality(patch.quality);
     }
+    if (patch.drsEnabled === false && this.drsScale !== 1.0) {
+      this.drsScale = 1.0;
+      this.handleResize();
+    }
+    if (patch.showPerfStats !== undefined) {
+      this.hud.updatePerfStats(this.perfSnap, patch.showPerfStats);
+    }
   }
 
-  private applyQuality(quality: 'high' | 'medium'): void {
+  private applyQuality(quality: GraphicsQuality): void {
     this.postProcessor.setQuality(quality);
     this.environment.setQuality(quality, this.track, this.helmetCam.camera.position.z);
     this.particles.setQuality(quality);
+    this.drsScale = 1.0;
+    this.lowFpsStreak = 0;
+    this.highFpsStreak = 0;
     this.handleResize();
   }
 
   private handleResize(): void {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
-    const qualityCap = this.settings.quality === 'high' ? 1.5 : 1.0;
-    const gl = this.renderer.getContext();
-    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    const gpuStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
-    const swCap = /swiftshader|llvmpipe|software/i.test(gpuStr) ? 1.0 : qualityCap;
-    const dpr = Math.min(window.devicePixelRatio || 1, swCap);
+    const dpr = this.computeEffectiveDpr();
 
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.helmetCam.resize(w / h);
-    this.postProcessor.resize(Math.floor(w * dpr), Math.floor(h * dpr));
+    this.postProcessor.resize(
+      Math.max(2, Math.floor(w * dpr * this.drsScale)),
+      Math.max(2, Math.floor(h * dpr * this.drsScale))
+    );
+  }
+
+  private clearVisorFlakes(): void {
+    for (let i = 0; i < VISOR_FLAKE_COUNT; i++) {
+      this.flakeAge[i] = 99;
+      this.flakeLife[i] = 1;
+      this.visorFlakes[i].set(0, 0, 0.01, 0);
+    }
+    this.flakeSpawnAccum = 0;
+  }
+
+  /**
+   * Spawns delicate translucent snow specks mostly along outer periphery of ski goggles
+   * (rarely 1 tiny speck near mid-ring), never blocking central sightlines!
+   */
+  private spawnVisorFlakes(count: number, allowMidRing: boolean): void {
+    for (let n = 0; n < count; n++) {
+      const idx = this.flakeCursor;
+      this.flakeCursor = (this.flakeCursor + 1) % VISOR_FLAKE_COUNT;
+
+      // Distribute around peripheral edges (keep central 0.42 radius completely clear!)
+      const angle = Math.random() * Math.PI * 2;
+      const isMid = allowMidRing && Math.random() < 0.24;
+      const radial = isMid ? 0.43 + Math.random() * 0.16 : 0.62 + Math.random() * 0.30;
+      const dx = Math.cos(angle);
+      const dy = Math.sin(angle);
+      const uvX = clamp(0.5 + dx * radial * 0.52, 0.04, 0.96);
+      const uvY = clamp(0.5 + dy * radial * 0.50, 0.05, 0.95);
+
+      this.flakeAge[idx] = 0;
+      this.flakeLife[idx] = 2.2 + Math.random() * 1.9; // Melts & blows away in 2.2–4.1s
+      this.flakeRadius[idx] = isMid
+        ? 0.0085 + Math.random() * 0.0055
+        : 0.011 + Math.random() * 0.0095;
+      this.flakeDirX[idx] = dx;
+      this.flakeDirY[idx] = dy;
+      this.visorFlakes[idx].set(uvX, uvY, this.flakeRadius[idx], 0.01);
+    }
+  }
+
+  private updateVisorFlakes(dt: number, speedKmh: number): void {
+    if (!this.settings.gogglesEnabled || this.state !== 'playing') {
+      for (let i = 0; i < VISOR_FLAKE_COUNT; i++) {
+        this.visorFlakes[i].w = 0;
+      }
+      return;
+    }
+
+    // Subtle spawn pressure from hockey-stop, deep powder carving, or −34° snowfall
+    const weatherDrip = this.settings.weather === 'frost34' ? 0.26 : 0.05;
+    const splashDrive =
+      this.physics.hockeyStopWall * 2.1 +
+      (1.0 - this.physics.groomFactor) * this.physics.carveIntensity * 1.15 +
+      weatherDrip;
+    this.flakeSpawnAccum += splashDrive * dt;
+    if (this.flakeSpawnAccum >= 1.0) {
+      this.flakeSpawnAccum -= 1.0;
+      this.spawnVisorFlakes(1, this.physics.hockeyStopWall > 0.35);
+    }
+
+    // Airflow blows specks outward & melts them faster at high speed!
+    const windSpeedNorm = clamp((speedKmh - 38) / 92, 0, 1.25);
+    const lifeRate = 1.0 + windSpeedNorm * 0.95;
+    const driftSpeed = 0.014 + windSpeedNorm * 0.055;
+
+    for (let i = 0; i < VISOR_FLAKE_COUNT; i++) {
+      const age = this.flakeAge[i] + dt * lifeRate;
+      this.flakeAge[i] = age;
+      const life = this.flakeLife[i];
+      const f = this.visorFlakes[i];
+
+      if (age >= life) {
+        f.w = 0;
+        continue;
+      }
+
+      const t = age / life;
+      // Gentle outward aerodynamic slide + tiny downward melt creep
+      f.x += this.flakeDirX[i] * driftSpeed * dt;
+      f.y += (this.flakeDirY[i] * driftSpeed - 0.006) * dt;
+
+      // Fast stick-in, gentle melt fade-out
+      const fadeIn = Math.min(1, t * 8.0);
+      const fadeOut = Math.pow(1.0 - t, 1.35);
+      f.z = this.flakeRadius[i] * (0.92 + 0.15 * (1.0 - t));
+      f.w = fadeIn * fadeOut * 0.85;
+    }
+  }
+
+  private updatePerfAndDrs(dt: number, drawCalls: number): void {
+    // 1. Live FPS / Draw Calls monitor (updated 4x per second)
+    this.fpsFrameCount++;
+    this.fpsAccumSec += dt;
+    if (this.fpsAccumSec >= 0.25) {
+      const fps = Math.round(this.fpsFrameCount / this.fpsAccumSec);
+      this.perfSnap.fps = fps;
+      this.perfSnap.drawCalls = drawCalls;
+      this.perfSnap.resScalePct = Math.round(this.drsScale * 100);
+      if (this.settings.showPerfStats) {
+        this.hud.updatePerfStats(this.perfSnap, true);
+      }
+      this.fpsFrameCount = 0;
+      this.fpsAccumSec = 0;
+    }
+
+    // 2. Dynamic Resolution Scaling (DRS): step down if rolling avg FPS < 48 for 2 consecutive seconds
+    if (!this.settings.drsEnabled || this.isSoftwareGpu || this.state !== 'playing') {
+      this.drsAccumFrames = 0;
+      this.drsAccumSec = 0;
+      return;
+    }
+
+    this.drsAccumFrames++;
+    this.drsAccumSec += dt;
+    if (this.drsAccumSec >= 1.0) {
+      const avgFps = this.drsAccumFrames / this.drsAccumSec;
+      this.drsAccumFrames = 0;
+      this.drsAccumSec = 0;
+
+      if (avgFps < 48) {
+        this.lowFpsStreak++;
+        this.highFpsStreak = 0;
+        if (this.lowFpsStreak >= 2 && this.drsScale > 0.72) {
+          this.drsScale = this.drsScale > 0.9 ? 0.85 : 0.72;
+          this.lowFpsStreak = 0;
+          this.handleResize();
+        }
+      } else if (avgFps > 56 && this.drsScale < 1.0) {
+        this.highFpsStreak++;
+        this.lowFpsStreak = 0;
+        if (this.highFpsStreak >= 3) {
+          this.drsScale = this.drsScale < 0.8 ? 0.85 : 1.0;
+          this.highFpsStreak = 0;
+          this.handleResize();
+        }
+      } else {
+        this.lowFpsStreak = 0;
+        this.highFpsStreak = 0;
+      }
+    }
   }
 
   private frame(now: number): void {
@@ -343,7 +618,6 @@ export class AlpineSkiGame {
     } else if (this.state === 'playing') {
       this.updatePlaying(dt);
     } else if (this.state === 'paused') {
-      // Keep live optics & atmosphere transitions responsive right behind the pause panel!
       this.helmetCam.update(
         dt,
         this.elapsedTotal,
@@ -351,10 +625,9 @@ export class AlpineSkiGame {
         this.settings,
         this.atmosphere.currentNightFactor
       );
-      this.atmosphere.update(dt, this.elapsedTotal, this.helmetCam);
+      this.atmosphere.update(dt, this.elapsedTotal, this.helmetCam, this.track);
       this.sound.updateContinuous(this.physics, false);
     } else {
-      // Finished or Crashed: gentle camera settle + ambient snow drift
       this.physics.step(dt, this.input, this.track, this.environment.activeObstacles);
       this.helmetCam.update(
         dt,
@@ -363,7 +636,7 @@ export class AlpineSkiGame {
         this.settings,
         this.atmosphere.currentNightFactor
       );
-      this.atmosphere.update(dt, this.elapsedTotal, this.helmetCam);
+      this.atmosphere.update(dt, this.elapsedTotal, this.helmetCam, this.track);
       this.particles.update(
         dt,
         this.elapsedTotal,
@@ -390,6 +663,7 @@ export class AlpineSkiGame {
     this.postState.gradeTint.copy(this.atmosphere.currentGradeTint);
 
     this.postProcessor.render(this.scene, this.helmetCam.camera, this.postState);
+    this.updatePerfAndDrs(dt, this.renderer.info.render.calls);
   }
 
   private updateMenuFlyover(dt: number): void {
@@ -401,7 +675,7 @@ export class AlpineSkiGame {
     const cx = this.track.getCenterX(this.menuFlyZ);
     const sway = Math.sin(this.elapsedTotal * 0.45) * 4.5;
     const camX = cx + sway;
-    const camY = this.track.getBaseHeight(camX, this.menuFlyZ) + 4.2;
+    const camY = this.track.getBaseHeight(camX, this.menuFlyZ) + 4.4;
 
     const lookZ = this.menuFlyZ - 38;
     const lookX = this.track.getCenterX(lookZ);
@@ -413,13 +687,14 @@ export class AlpineSkiGame {
     this.helmetCam.camera.position.set(camX, camY, this.menuFlyZ);
     this.helmetCam.camera.lookAt(lookX, lookY, lookZ);
 
-    // Keep headlamp aligned for dramatic Night menu preview!
+    const nightAmt = this.atmosphere.currentNightFactor;
+    const headlampScale = this.track.config.hasStreetLamps ? 0.55 : 1.0;
     this.helmetCam.headlampPos.set(camX, camY + 0.2, this.menuFlyZ);
     this.helmetCam.headlampDir
       .set(lookX - camX, lookY - camY - 1.2, lookZ - this.menuFlyZ)
       .normalize();
-    this.helmetCam.headlampIntensity = this.atmosphere.currentNightFactor;
-    this.helmetCam.headlamp.intensity = this.atmosphere.currentNightFactor * 420;
+    this.helmetCam.headlampIntensity = nightAmt * headlampScale;
+    this.helmetCam.headlamp.intensity = nightAmt * 3.0 * headlampScale;
     this.helmetCam.headlamp.position.copy(this.helmetCam.headlampPos);
     this.helmetCam.headlampTarget.position
       .copy(this.helmetCam.headlampPos)
@@ -427,7 +702,7 @@ export class AlpineSkiGame {
     this.helmetCam.headlampTarget.updateMatrixWorld();
     this.helmetCam.lightConeGroup.visible = false;
 
-    this.atmosphere.update(dt, this.elapsedTotal, this.helmetCam);
+    this.atmosphere.update(dt, this.elapsedTotal, this.helmetCam, this.track);
     this.particles.update(dt, this.elapsedTotal, this.physics, camX, camY, this.menuFlyZ);
     this.sound.updateContinuous(this.physics, false);
   }
@@ -459,54 +734,74 @@ export class AlpineSkiGame {
         this.nearMissFlash = 1.0;
         this.helmetCam.applyNearMiss(nm.side, nm.closeness);
         this.sound.playNearMiss(nm.side, nm.closeness);
+        this.input.haptic([12, 24, 18]);
         this.hud.showNearMiss(this.comboCount);
       }
 
       if (this.physics.events.crashed) {
         this.helmetCam.applyCrash();
         this.sound.playCrash();
+        this.input.haptic([45, 30, 70]);
         this.finishRun(true);
         return;
       }
     }
 
-    // Propagate aggregated jump/landing events to camera & sound
+    // Synchronized jump / landing animations, 3D snow bursts, visor specks, sound & haptics
     if (jumpedAny) {
       this.sound.playJump();
+      this.input.haptic(12);
     }
     if (landedImpactMax > 0) {
       this.physics.events.landedImpact = landedImpactMax;
+      this.skiRig.triggerLanding(landedImpactMax);
+      this.particles.emitLandingBurst(
+        this.physics.x,
+        this.physics.y,
+        this.physics.z,
+        this.physics.vx,
+        this.physics.vz,
+        this.physics.yaw,
+        landedImpactMax,
+        this.physics.groomFactor
+      );
+      this.spawnVisorFlakes(landedImpactMax > 0.55 ? 2 : 1, true);
       this.sound.playLanding(landedImpactMax);
+      this.input.haptic(Math.round(16 + landedImpactMax * 26));
     }
 
-    // Decay transient optical effects & manage dynamic goggle frost
+    // Decay transient optical effects & manage subtle corner frost + wind-blown visor snow specks
     this.nearMissFlash = Math.max(0, this.nearMissFlash - dt * 3.1);
     if (this.comboTimer > 0) {
       this.comboTimer = Math.max(0, this.comboTimer - dt);
       if (this.comboTimer === 0) this.comboCount = 0;
     }
 
-    // Snow powder & frost builds up on ski goggles during hockey-stop / deep powder spray,
-    // plus subtle persistent frost rim in -34° weather!
-    const frostAmbientFloor = this.settings.weather === 'frost34' ? 0.24 : 0.04;
-    if (this.physics.goggleSplashRate > 0.15) {
+    const frostFloor = this.settings.weather === 'frost34' ? 0.18 : 0.02;
+    if (this.physics.goggleSplashRate > 0.16) {
       this.goggleFrost = clamp(
-        this.goggleFrost + this.physics.goggleSplashRate * dt * 0.65,
-        frostAmbientFloor,
-        1.0
+        this.goggleFrost + this.physics.goggleSplashRate * dt * 0.45,
+        frostFloor,
+        0.78
       );
     } else {
-      this.goggleFrost = Math.max(frostAmbientFloor, this.goggleFrost - dt * 0.24);
+      const meltRate = 0.22 + clamp((this.physics.speedKmh - 45) / 100, 0, 0.35);
+      this.goggleFrost = Math.max(frostFloor, this.goggleFrost - dt * meltRate);
     }
+    this.updateVisorFlakes(dt, this.physics.speedKmh);
 
-    // Update sliding terrain, instanced forest, helmet camera, 3D skis, atmosphere, particles, audio
+    // On Floodlit Night Piste, keep skier headlamp softer so warm floodlight pools lead visually
+    const effectiveNightHeadlamp =
+      this.atmosphere.currentNightFactor * (this.track.config.hasStreetLamps ? 0.58 : 1.0);
+
+    // Update sliding terrain, instanced LOD forest/props, helmet camera, hero skis/gloves, atmosphere, particles, audio
     this.terrain.update(this.track, this.physics.z);
     this.helmetCam.update(
       dt,
       this.elapsedTotal,
       this.physics,
       this.settings,
-      this.atmosphere.currentNightFactor
+      effectiveNightHeadlamp
     );
     this.skiRig.update(dt, this.physics);
     this.environment.update(
@@ -515,7 +810,7 @@ export class AlpineSkiGame {
       this.helmetCam.camera.position.y,
       this.helmetCam.camera.position.z
     );
-    this.atmosphere.update(dt, this.elapsedTotal, this.helmetCam);
+    this.atmosphere.update(dt, this.elapsedTotal, this.helmetCam, this.track);
     this.particles.update(
       dt,
       this.elapsedTotal,
@@ -526,7 +821,7 @@ export class AlpineSkiGame {
     );
     this.sound.updateContinuous(this.physics, true);
 
-    // Sprint 2.5km Ghost recording & playback
+    // Per-track Sprint 2.5km Ghost recording & playback
     let ghostDelta: number | null = null;
     if (this.mode === 'sprint') {
       this.ghost.recordStep(
@@ -548,18 +843,20 @@ export class AlpineSkiGame {
     }
 
     // Update telemetry & HUD
+    const targetDist = this.track.config.targetDistanceM;
     const distanceM = Math.max(0, -this.physics.z);
     this.telemetry.speedKmh = this.physics.speedKmh;
     this.telemetry.maxSpeedKmh = this.physics.maxSpeedKmh;
     this.telemetry.elapsedSec = this.runElapsed;
     this.telemetry.distanceM = distanceM;
-    this.telemetry.targetDistanceM = SPRINT_DISTANCE_M;
+    this.telemetry.targetDistanceM = targetDist;
     this.telemetry.comboCount = this.comboCount;
     this.telemetry.comboTimer = this.comboTimer;
     this.telemetry.nearMissTotal = this.nearMissTotal;
     this.telemetry.airtimeSec = this.physics.totalAirtime;
     this.telemetry.isAirborne = this.physics.isAirborne;
     this.telemetry.groomFactor = this.physics.groomFactor;
+    this.telemetry.iceFactor = this.physics.iceFactor;
     this.telemetry.carveIntensity = this.physics.carveIntensity;
     this.telemetry.brakeIntensity = this.physics.brake;
     this.telemetry.ghostDeltaSec = ghostDelta;
@@ -568,7 +865,7 @@ export class AlpineSkiGame {
     this.hud.updateTelemetry(this.telemetry, this.mode);
 
     // Check Sprint 2500m finish gate crossing!
-    if (this.mode === 'sprint' && distanceM >= SPRINT_DISTANCE_M) {
+    if (this.mode === 'sprint' && targetDist > 0 && distanceM >= targetDist) {
       this.sound.playFinishChime();
       this.finishRun(false);
     }
@@ -581,6 +878,9 @@ export class AlpineSkiGame {
     let newRecord = false;
     if (!crashed && this.mode === 'sprint') {
       newRecord = this.ghost.commitSprintFinish(this.runElapsed);
+      if (newRecord) {
+        this.hud.syncTrackBestTimes(this.collectTrackBestTimes());
+      }
     }
 
     this.telemetry.distanceM = Math.max(0, -this.physics.z);
@@ -589,7 +889,7 @@ export class AlpineSkiGame {
     this.telemetry.nearMissTotal = this.nearMissTotal;
     this.telemetry.bestSprintSec = this.ghost.bestTimeSec;
 
-    this.hud.setState(this.state, this.ghost.bestTimeSec, {
+    this.hud.setState(this.state, this.selectedTrackId, this.ghost.bestTimeSec, {
       crashed,
       newRecord,
       mode: this.mode,
@@ -602,6 +902,14 @@ export class AlpineSkiGame {
     window.removeEventListener('resize', this.boundResize);
     document.removeEventListener('visibilitychange', this.boundVisibility);
     this.input.dispose(this.canvas);
+    this.terrain.dispose();
+    this.environment.dispose();
+    this.particles.dispose();
+    this.atmosphere.dispose();
+    this.helmetCam.dispose();
+    this.skiRig.dispose();
+    this.ghost.dispose();
+    this.pbr.dispose();
     this.postProcessor.dispose();
     this.renderer.dispose();
   }

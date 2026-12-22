@@ -1,39 +1,77 @@
+import { clamp } from './rng';
+
 export interface InputCallbacks {
   onRestart: () => void;
   onTogglePause: () => void;
   onCycleWeather: () => void;
   onAnyInteraction: () => void;
+  onFirstTouch?: () => void;
+}
+
+interface TouchTracker {
+  id: number;
+  startX: number;
+  startY: number;
+  anchorX: number;
+  anchorY: number;
+  curX: number;
+  curY: number;
+  prevY: number;
+  startTime: number;
+  prevTime: number;
+  flickConsumed: boolean;
 }
 
 /**
- * Unified zero-allocation desktop + touch input handler.
- * Desktop: A/D or Arrows (carve), W/Up (tuck), S/Down (hockey-stop), Space (jump), R (restart), L (weather), Esc (pause).
- * Touch: Hold left/right half to steer, swipe up to jump, swipe down to brake.
+ * Unified zero-allocation Desktop + Buttonless Single-Finger Mobile Gesture input controller.
+ *
+ * Desktop:
+ * - A/D or Arrows: Carving
+ * - W/Up: Aerodynamic tuck
+ * - S/Down: Hockey-stop braking
+ * - Space: Jump / Ollie
+ * - R: Instant restart | L: Weather cycle | Esc: Pause
+ *
+ * Mobile (100% Buttonless whole-screen gestures):
+ * - Touch anywhere + slide Left/Right: Proportional carving edge angle with soft deadzone & smart floating anchor
+ * - Slide smoothly UP & hold: Proportional aerodynamic tuck (return to center to stand upright)
+ * - Pull DOWN: Proportional braking -> full sideways hockey-stop with snow wall
+ * - Sharp fast upward FLICK (dy/dt velocity check) OR Second-Finger TAP: Conflict-free Jump / Ollie
  */
 export class InputController {
   public steer = 0; // -1 left .. +1 right
+  public tuckAmount = 0; // 0..1 analog aerodynamic tuck
+  public brakeAmount = 0; // 0..1 analog braking / hockey-stop
   public tuck = false;
   public brake = false;
   public jumpQueued = false;
 
-  private keys = new Set<string>();
-  private touchSteer = 0;
-  private touchBrakeTimer = 0;
-  private activeTouches = new Map<
-    number,
-    { startX: number; startY: number; curX: number; curY: number; swiped: boolean }
-  >();
-  private callbacks: InputCallbacks;
+  public touchSensitivity = 1.0; // 0.6 .. 1.6
+  public readonly isTouchDevice: boolean;
 
-  private boundKeyDown: (e: KeyboardEvent) => void;
-  private boundKeyUp: (e: KeyboardEvent) => void;
-  private boundBlur: () => void;
-  private boundTouchStart: (e: TouchEvent) => void;
-  private boundTouchMove: (e: TouchEvent) => void;
-  private boundTouchEnd: (e: TouchEvent) => void;
+  private readonly keys = new Set<string>();
+  private readonly touches = new Map<number, TouchTracker>();
+  private primaryTouchId: number | null = null;
+  private touchSteer = 0;
+  private touchTuck = 0;
+  private touchBrake = 0;
+  private tuckSuppressTimer = 0;
+  private hasTriggeredFirstTouch = false;
+
+  private readonly callbacks: InputCallbacks;
+  private readonly boundKeyDown: (e: KeyboardEvent) => void;
+  private readonly boundKeyUp: (e: KeyboardEvent) => void;
+  private readonly boundBlur: () => void;
+  private readonly boundTouchStart: (e: TouchEvent) => void;
+  private readonly boundTouchMove: (e: TouchEvent) => void;
+  private readonly boundTouchEnd: (e: TouchEvent) => void;
 
   constructor(target: HTMLElement, callbacks: InputCallbacks) {
     this.callbacks = callbacks;
+    this.isTouchDevice =
+      'ontouchstart' in window ||
+      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
 
     this.boundKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
     this.boundKeyUp = (e: KeyboardEvent) => this.handleKeyUp(e);
@@ -53,18 +91,22 @@ export class InputController {
   }
 
   public update(dt: number): void {
+    if (this.tuckSuppressTimer > 0) {
+      this.tuckSuppressTimer = Math.max(0, this.tuckSuppressTimer - dt);
+    }
+
     const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
     const right = this.keys.has('KeyD') || this.keys.has('ArrowRight');
     const keySteer = (right ? 1 : 0) - (left ? 1 : 0);
 
-    if (this.touchBrakeTimer > 0) {
-      this.touchBrakeTimer = Math.max(0, this.touchBrakeTimer - dt);
-    }
+    const keyTuck = this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0;
+    const keyBrake = this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0;
 
     this.steer = keySteer !== 0 ? keySteer : this.touchSteer;
-    this.tuck = this.keys.has('KeyW') || this.keys.has('ArrowUp');
-    this.brake =
-      this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.touchBrakeTimer > 0;
+    this.tuckAmount = keyTuck > 0 ? 1 : this.tuckSuppressTimer > 0 ? 0 : this.touchTuck;
+    this.brakeAmount = keyBrake > 0 ? 1 : this.touchBrake;
+    this.tuck = this.tuckAmount > 0.22;
+    this.brake = this.brakeAmount > 0.18;
   }
 
   public consumeJump(): boolean {
@@ -75,19 +117,34 @@ export class InputController {
     return false;
   }
 
+  public haptic(pattern: number | number[]): void {
+    if (!this.isTouchDevice) return;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(pattern);
+      }
+    } catch {
+      // Ignore browser permission/policy rejections
+    }
+  }
+
   public resetAll(): void {
     this.keys.clear();
-    this.activeTouches.clear();
+    this.touches.clear();
+    this.primaryTouchId = null;
     this.touchSteer = 0;
-    this.touchBrakeTimer = 0;
+    this.touchTuck = 0;
+    this.touchBrake = 0;
+    this.tuckSuppressTimer = 0;
     this.steer = 0;
+    this.tuckAmount = 0;
+    this.brakeAmount = 0;
     this.tuck = false;
     this.brake = false;
     this.jumpQueued = false;
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
-    // Allow sliders/inputs in pause menu to work normally
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
       if (e.code === 'Escape') {
@@ -128,69 +185,156 @@ export class InputController {
   }
 
   private handleTouchStart(e: TouchEvent): void {
-    // Don't hijack touches on UI buttons/sliders
     const el = e.target as HTMLElement | null;
     if (el && el.closest('button, input, label, .ui-interactive')) return;
 
     e.preventDefault();
     this.callbacks.onAnyInteraction();
 
+    if (!this.hasTriggeredFirstTouch) {
+      this.hasTriggeredFirstTouch = true;
+      this.callbacks.onFirstTouch?.();
+    }
+
+    const now = performance.now();
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
-      this.activeTouches.set(t.identifier, {
+      const tracker: TouchTracker = {
+        id: t.identifier,
         startX: t.clientX,
         startY: t.clientY,
+        anchorX: t.clientX,
+        anchorY: t.clientY,
         curX: t.clientX,
         curY: t.clientY,
-        swiped: false,
-      });
+        prevY: t.clientY,
+        startTime: now,
+        prevTime: now,
+        flickConsumed: false,
+      };
+      this.touches.set(t.identifier, tracker);
+
+      if (this.primaryTouchId === null) {
+        this.primaryTouchId = t.identifier;
+      } else {
+        // Second-finger tap anywhere immediately triggers Jump / Ollie without disrupting steering!
+        this.jumpQueued = true;
+        this.haptic(14);
+      }
     }
-    this.recomputeTouchSteer();
   }
 
   private handleTouchMove(e: TouchEvent): void {
-    if (this.activeTouches.size === 0) return;
+    if (this.touches.size === 0) return;
     e.preventDefault();
+
+    const now = performance.now();
+    const sens = clamp(this.touchSensitivity, 0.55, 1.75);
+    const maxSteerPx = clamp(window.innerWidth * 0.22, 66, 128) / sens;
+    const deadzoneX = 10;
 
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
-      const rec = this.activeTouches.get(t.identifier);
+      const rec = this.touches.get(t.identifier);
       if (!rec) continue;
+
+      const dtSec = Math.max(0.004, (now - rec.prevTime) / 1000);
+      const vy = (t.clientY - rec.prevY) / dtSec; // px/s (negative = fast upward flick)
+
+      rec.prevY = t.clientY;
+      rec.prevTime = now;
       rec.curX = t.clientX;
       rec.curY = t.clientY;
 
-      const dy = rec.curY - rec.startY;
-      if (!rec.swiped && Math.abs(dy) > 42) {
-        if (dy < -42) {
-          this.jumpQueued = true;
-          rec.swiped = true;
-        } else if (dy > 42) {
-          this.touchBrakeTimer = 0.55;
-          rec.swiped = true;
+      if (t.identifier !== this.primaryTouchId) continue;
+
+      // 1. Horizontal Proportional Carving with soft deadzone & smart floating anchor follow
+      const dx = rec.curX - rec.anchorX;
+      const absDx = Math.abs(dx);
+      if (absDx <= deadzoneX) {
+        this.touchSteer = 0;
+      } else {
+        const sign = dx > 0 ? 1 : -1;
+        const norm = clamp((absDx - deadzoneX) / maxSteerPx, 0, 1);
+        // Subtle ergonomic response curve (fine control near center, full carve lock near outer range)
+        this.touchSteer = sign * Math.pow(norm, 1.12);
+
+        // Pull anchor gently if finger drags past 115% travel so opposite turn reversal is immediate
+        const followLimit = deadzoneX + maxSteerPx * 1.15;
+        if (absDx > followLimit) {
+          rec.anchorX = rec.curX - sign * followLimit;
+        }
+      }
+
+      // 2. Vertical Gesture Discrimination (Fast Upward Flick = Jump vs Smooth Drag Up = Tuck vs Drag Down = Brake)
+      const dy = rec.curY - rec.anchorY;
+      const sinceStartMs = now - rec.startTime;
+
+      // Fast upward flick check (vy < -460 px/s AND upward displacement > 28px) -> Jump!
+      if (!rec.flickConsumed && vy < -460 && dy < -28 && (sinceStartMs < 320 || this.touchTuck < 0.35)) {
+        this.jumpQueued = true;
+        rec.flickConsumed = true;
+        this.touchTuck = 0;
+        this.touchBrake = 0;
+        this.tuckSuppressTimer = 0.28;
+        // Re-anchor vertical center to post-flick height so finger stays neutral until explicitly moved again
+        rec.anchorY = rec.curY;
+        this.haptic(14);
+        continue;
+      }
+
+      if (dy < -36 && this.tuckSuppressTimer <= 0) {
+        // Smooth drag UP & hold -> proportional Aerodynamic Tuck
+        this.touchTuck = clamp((-dy - 36) / 70, 0, 1);
+        this.touchBrake = 0;
+        if (dy < -135) {
+          rec.anchorY = rec.curY + 135;
+        }
+      } else if (dy > 28) {
+        // Drag DOWN -> proportional Braking up to full 70° Hockey-Stop snow wall
+        this.touchBrake = clamp((dy - 28) / 86, 0, 1);
+        this.touchTuck = 0;
+        rec.flickConsumed = false; // Allow quick flick-jump cleanly after releasing brake
+        if (dy > 142) {
+          rec.anchorY = rec.curY - 142;
+        }
+      } else {
+        // Neutral vertical deadband -> upright carving stance
+        this.touchTuck = 0;
+        this.touchBrake = 0;
+        if (Math.abs(dy) < 18) {
+          rec.flickConsumed = false;
         }
       }
     }
-    this.recomputeTouchSteer();
   }
 
   private handleTouchEnd(e: TouchEvent): void {
     for (let i = 0; i < e.changedTouches.length; i++) {
-      this.activeTouches.delete(e.changedTouches[i].identifier);
+      const id = e.changedTouches[i].identifier;
+      this.touches.delete(id);
+      if (id === this.primaryTouchId) {
+        this.primaryTouchId = null;
+      }
     }
-    this.recomputeTouchSteer();
-  }
 
-  private recomputeTouchSteer(): void {
-    if (this.activeTouches.size === 0) {
+    // If primary finger lifted while a second finger remains down, smoothly hand over anchor
+    if (this.primaryTouchId === null && this.touches.size > 0) {
+      const next = this.touches.values().next().value;
+      if (next) {
+        this.primaryTouchId = next.id;
+        next.anchorX = next.curX;
+        next.anchorY = next.curY;
+        next.startTime = performance.now();
+        next.flickConsumed = false;
+      }
+    }
+
+    if (this.primaryTouchId === null) {
       this.touchSteer = 0;
-      return;
+      this.touchTuck = 0;
+      this.touchBrake = 0;
     }
-    const halfW = window.innerWidth * 0.5;
-    let sum = 0;
-    for (const rec of this.activeTouches.values()) {
-      sum += rec.curX < halfW ? -1 : 1;
-    }
-    this.touchSteer = sum < 0 ? -1 : sum > 0 ? 1 : 0;
   }
 
   public dispose(target: HTMLElement): void {
