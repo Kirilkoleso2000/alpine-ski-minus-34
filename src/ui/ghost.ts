@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { clamp, lerp } from '../core/rng';
+import { TrackId } from '../core/types';
 
-const STORAGE_KEY = 'alpine_ski_34_sprint_best_v1';
-const SAMPLE_INTERVAL = 0.12; // ~8.3 Hz compact ghost recording
+const STORAGE_PREFIX = 'alpine_ski_34_pb_v2_';
+const LEGACY_KEY = 'alpine_ski_34_sprint_best_v1';
+const SAMPLE_INTERVAL = 0.12;
 
 export interface GhostSample {
   t: number;
@@ -14,16 +16,17 @@ export interface GhostSample {
 
 interface StoredBestSprint {
   bestTimeSec: number;
-  samples: number[]; // Flat packed [t, x, y, z, yaw, ...] for minimal localStorage footprint
+  samples: number[];
 }
 
 /**
- * Records Sprint 2.5km runs, persists best time + trajectory in localStorage,
- * renders a translucent icy-cyan 3D Ghost Skier, and calculates live split delta.
+ * Per-track Ghost recorder & playback manager with separate localStorage personal bests
+ * for every Sprint track (Alpenglow Ridge, Night Piste, North -34° Timber).
  */
 export class SprintGhostManager {
   public readonly meshGroup = new THREE.Group();
   public bestTimeSec: number | null = null;
+  public activeTrackId: TrackId = 'alpenglow_ridge';
 
   private bestSamples: GhostSample[] = [];
   private recording: GhostSample[] = [];
@@ -33,7 +36,6 @@ export class SprintGhostManager {
   private readonly ghostMat: THREE.ShaderMaterial;
 
   constructor() {
-    // Sleek Fresnel-lit translucent ice-cyan ghost shader
     this.ghostMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -67,10 +69,9 @@ export class SprintGhostManager {
       `,
     });
 
-    // Stylized aerodynamic tucked downhill skier silhouette + skis
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.56, 6, 12), this.ghostMat);
     torso.position.set(0, 1.05, -0.08);
-    torso.rotation.x = -0.58; // Aggressive alpine tuck forward lean
+    torso.rotation.x = -0.58;
 
     const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), this.ghostMat);
     helmet.position.set(0, 1.44, -0.34);
@@ -92,10 +93,31 @@ export class SprintGhostManager {
     this.meshGroup.add(torso, helmet, leftLeg, rightLeg, leftSki, rightSki);
     this.meshGroup.visible = false;
 
-    this.loadFromStorage();
+    this.selectTrack('alpenglow_ridge');
   }
 
-  public startRun(enabled: boolean): void {
+  public selectTrack(trackId: TrackId): void {
+    this.activeTrackId = trackId;
+    this.loadFromStorage(trackId);
+  }
+
+  public getBestTimeForTrack(trackId: TrackId): number | null {
+    try {
+      const raw =
+        window.localStorage.getItem(STORAGE_PREFIX + trackId) ??
+        (trackId === 'alpenglow_ridge' ? window.localStorage.getItem(LEGACY_KEY) : null);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as StoredBestSprint;
+      return typeof parsed.bestTimeSec === 'number' ? parsed.bestTimeSec : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public startRun(trackId: TrackId, enabled: boolean): void {
+    if (trackId !== this.activeTrackId) {
+      this.selectTrack(trackId);
+    }
     this.recording.length = 0;
     this.recordTimer = 0;
     this.playbackCursor = 0;
@@ -110,10 +132,6 @@ export class SprintGhostManager {
     }
   }
 
-  /**
-   * Updates 3D ghost position for current elapsed time and returns live split delta (seconds)
-   * against the ghost at the player's current downhill distance (-z).
-   */
   public updatePlayback(elapsed: number, playerX: number, playerZ: number, enabled: boolean): number | null {
     if (!enabled || this.bestSamples.length < 2) {
       this.meshGroup.visible = false;
@@ -141,17 +159,14 @@ export class SprintGhostManager {
     this.meshGroup.position.set(gx, gy, gz);
     this.meshGroup.rotation.set(0, gyaw, 0);
 
-    // Fade ghost gently if super close to player camera so it never obstructs vision
     const distToPlayer = Math.hypot(gx - playerX, gz - playerZ);
     const proxFade = clamp((distToPlayer - 2.0) / 5.0, 0.12, 0.72);
     this.ghostMat.uniforms.uOpacity.value = proxFade;
     this.meshGroup.visible = elapsed <= samples[samples.length - 1].t + 1.5;
 
-    // Compute live split delta: find time when ghost reached player's current Z
     const playerDist = -playerZ;
     if (playerDist < 25) return null;
 
-    // Binary search ghost samples by distance (-z)
     let lo = 0;
     let hi = samples.length - 1;
     if (playerDist > -samples[hi].z) return null;
@@ -170,9 +185,6 @@ export class SprintGhostManager {
     return elapsed - ghostTimeAtDist;
   }
 
-  /**
-   * Saves new personal best Sprint run to localStorage. Returns true if a new record was set.
-   */
   public commitSprintFinish(finalTimeSec: number): boolean {
     const isNewRecord = this.bestTimeSec === null || finalTimeSec < this.bestTimeSec;
     if (!isNewRecord) return false;
@@ -193,20 +205,30 @@ export class SprintGhostManager {
         );
       }
       const payload: StoredBestSprint = { bestTimeSec: finalTimeSec, samples: flat };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      window.localStorage.setItem(STORAGE_PREFIX + this.activeTrackId, JSON.stringify(payload));
     } catch {
-      // Ignore private-browsing storage quota failures silently
+      // Ignore storage quota / private mode errors
     }
 
     return true;
   }
 
-  private loadFromStorage(): void {
+  private loadFromStorage(trackId: TrackId): void {
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
+      const raw =
+        window.localStorage.getItem(STORAGE_PREFIX + trackId) ??
+        (trackId === 'alpenglow_ridge' ? window.localStorage.getItem(LEGACY_KEY) : null);
+      if (!raw) {
+        this.bestTimeSec = null;
+        this.bestSamples = [];
+        return;
+      }
       const parsed = JSON.parse(raw) as StoredBestSprint;
-      if (typeof parsed.bestTimeSec !== 'number' || !Array.isArray(parsed.samples)) return;
+      if (typeof parsed.bestTimeSec !== 'number' || !Array.isArray(parsed.samples)) {
+        this.bestTimeSec = null;
+        this.bestSamples = [];
+        return;
+      }
       this.bestTimeSec = parsed.bestTimeSec;
       this.bestSamples = [];
       for (let i = 0; i + 4 < parsed.samples.length; i += 5) {
@@ -222,5 +244,12 @@ export class SprintGhostManager {
       this.bestTimeSec = null;
       this.bestSamples = [];
     }
+  }
+
+  public dispose(): void {
+    this.ghostMat.dispose();
+    this.meshGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+    });
   }
 }
