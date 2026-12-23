@@ -245,9 +245,12 @@ export class AlpineHud {
           <div class="seg-group">
             <div class="seg-label">Освещение и погода [L]</div>
             <div class="seg-row" data-group="weather">
-              <button type="button" class="seg-btn ${settings.weather === 'alpenglow' ? 'active' : ''}" data-weather="alpenglow">Alpenglow</button>
+              <button type="button" class="seg-btn ${settings.weather === 'alpenglow' ? 'active' : ''}" data-weather="alpenglow">Закат</button>
               <button type="button" class="seg-btn ${settings.weather === 'frost34' ? 'active' : ''}" data-weather="frost34">Мороз −34°</button>
               <button type="button" class="seg-btn ${settings.weather === 'night' ? 'active' : ''}" data-weather="night">Ночь</button>
+              <button type="button" class="seg-btn ${settings.weather === 'snowfall' ? 'active' : ''}" data-weather="snowfall">Снег</button>
+              <button type="button" class="seg-btn ${settings.weather === 'heavy_snow' ? 'active' : ''}" data-weather="heavy_snow">Сильный</button>
+              <button type="button" class="seg-btn ${settings.weather === 'blizzard' ? 'active' : ''}" data-weather="blizzard">Метель</button>
             </div>
           </div>
 
@@ -362,9 +365,12 @@ export class AlpineHud {
           <div class="seg-group">
             <div class="seg-label">Погода [L]</div>
             <div class="seg-row" data-group="weather">
-              <button type="button" class="seg-btn ${settings.weather === 'alpenglow' ? 'active' : ''}" data-weather="alpenglow">Alpenglow</button>
+              <button type="button" class="seg-btn ${settings.weather === 'alpenglow' ? 'active' : ''}" data-weather="alpenglow">Закат</button>
               <button type="button" class="seg-btn ${settings.weather === 'frost34' ? 'active' : ''}" data-weather="frost34">Мороз −34°</button>
               <button type="button" class="seg-btn ${settings.weather === 'night' ? 'active' : ''}" data-weather="night">Ночь</button>
+              <button type="button" class="seg-btn ${settings.weather === 'snowfall' ? 'active' : ''}" data-weather="snowfall">Снег</button>
+              <button type="button" class="seg-btn ${settings.weather === 'heavy_snow' ? 'active' : ''}" data-weather="heavy_snow">Сильный</button>
+              <button type="button" class="seg-btn ${settings.weather === 'blizzard' ? 'active' : ''}" data-weather="blizzard">Метель</button>
             </div>
           </div>
 

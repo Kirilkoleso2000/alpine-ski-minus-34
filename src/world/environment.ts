@@ -268,7 +268,7 @@ function buildAlpineRockGeometry(): THREE.BufferGeometry {
  */
 function buildKickerGeometry(): THREE.BufferGeometry {
   const parts: ColoredPart[] = [];
-  const segsZ = 14;
+  const segsZ = 22;
 
   // 1. Individual wooden transverse planks following the ramp curve
   for (let i = 0; i < segsZ; i++) {
@@ -276,8 +276,8 @@ function buildKickerGeometry(): THREE.BufferGeometry {
     const u1 = (i + 1) / segsZ;
     const uMid = (u0 + u1) * 0.5;
     const zMid = 0.5 - uMid;
-    const y0 = u0 * u0 * (1.35 - 0.35 * u0);
-    const y1 = u1 * u1 * (1.35 - 0.35 * u1);
+    const y0 = u0 * u0 * (1.15 - 0.15 * u0);
+    const y1 = u1 * u1 * (1.15 - 0.15 * u1);
     const yMid = (y0 + y1) * 0.5;
     const slopeAngle = Math.atan2(y1 - y0, u1 - u0);
     const plankLen = Math.hypot(u1 - u0, y1 - y0) * 0.93;
@@ -305,10 +305,10 @@ function buildKickerGeometry(): THREE.BufferGeometry {
       const u0 = i / segsZ;
       const u1 = (i + 1) / segsZ;
       const uMid = (u0 + u1) * 0.5;
-      const yMid = uMid * uMid * (1.35 - 0.35 * uMid);
+      const yMid = uMid * uMid * (1.15 - 0.15 * uMid);
       const zMid = 0.5 - uMid;
       const slopeAngle = Math.atan2(
-        u1 * u1 * (1.35 - 0.35 * u1) - u0 * u0 * (1.35 - 0.35 * u0),
+        u1 * u1 * (1.15 - 0.15 * u1) - u0 * u0 * (1.15 - 0.15 * u0),
         u1 - u0
       );
 
@@ -323,7 +323,7 @@ function buildKickerGeometry(): THREE.BufferGeometry {
     const postUs = [0.35, 0.65, 0.94];
     for (let p = 0; p < postUs.length; p++) {
       const u = postUs[p];
-      const yTop = u * u * (1.35 - 0.35 * u);
+      const yTop = u * u * (1.15 - 0.15 * u);
       const h = yTop + 0.55;
       const post = new THREE.BoxGeometry(0.07, h, 0.06);
       post.translate(side * 0.47, yTop - h * 0.5, 0.5 - u);
@@ -332,8 +332,8 @@ function buildKickerGeometry(): THREE.BufferGeometry {
   }
 
   // 3. Front vertical lip fascia board
-  const lipFace = new THREE.BoxGeometry(0.98, 1.48, 0.05);
-  lipFace.translate(0, 0.25, -0.49);
+  const lipFace = new THREE.BoxGeometry(0.98, 1.22, 0.05);
+  lipFace.translate(0, 0.18, -0.49);
   parts.push({ geo: lipFace, r: 0.22, g: 0.15, b: 0.10 });
 
   return mergeColoredParts(parts);

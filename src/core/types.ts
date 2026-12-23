@@ -1,4 +1,4 @@
-export type WeatherPresetId = 'alpenglow' | 'frost34' | 'night';
+export type WeatherPresetId = 'alpenglow' | 'frost34' | 'night' | 'snowfall' | 'heavy_snow' | 'blizzard';
 
 export type TrackId =
   | 'alpenglow_ridge'

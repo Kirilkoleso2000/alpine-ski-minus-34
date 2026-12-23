@@ -273,6 +273,7 @@ export class AlpineSkiGame {
     // Apply initial quality tier & initialize live scenic menu flyover
     this.applyQuality(this.settings.quality);
     this.atmosphere.setPreset(this.settings.weather, true);
+    this.particles.setWeather(this.settings.weather);
     this.physics.reset(this.track);
     this.terrain.forceRebuild(this.track, 0);
     this.environment.reset(this.track, 0);
@@ -329,6 +330,7 @@ export class AlpineSkiGame {
     this.mode = cfg.mode;
     this.settings.weather = cfg.defaultWeather;
     this.atmosphere.setPreset(cfg.defaultWeather, false);
+    this.particles.setWeather(cfg.defaultWeather);
     this.hud.syncWeatherUI(cfg.defaultWeather);
     this.hud.syncTrackUI(trackId);
 
@@ -350,6 +352,7 @@ export class AlpineSkiGame {
     if (trackChanged) {
       this.settings.weather = cfg.defaultWeather;
       this.atmosphere.setPreset(cfg.defaultWeather, true);
+      this.particles.setWeather(cfg.defaultWeather);
       this.hud.syncWeatherUI(cfg.defaultWeather);
     }
     this.hud.syncTrackUI(trackId);
@@ -414,12 +417,14 @@ export class AlpineSkiGame {
   private cycleWeather(): void {
     const next = this.atmosphere.cyclePreset();
     this.settings.weather = next;
+    this.particles.setWeather(next);
     this.hud.syncWeatherUI(next);
   }
 
   private setWeather(weather: WeatherPresetId): void {
     this.settings.weather = weather;
     this.atmosphere.setPreset(weather, false);
+    this.particles.setWeather(weather);
     this.hud.syncWeatherUI(weather);
   }
 
@@ -437,6 +442,7 @@ export class AlpineSkiGame {
     }
     if (patch.weather !== undefined) {
       this.atmosphere.setPreset(patch.weather, false);
+      this.particles.setWeather(patch.weather);
       this.hud.syncWeatherUI(patch.weather);
     }
     if (patch.quality !== undefined) {
@@ -542,7 +548,15 @@ export class AlpineSkiGame {
 
     // Subtle spawn pressure from hockey-stop, deep powder carving, or −34° snowfall
     const snowAmount = this.settings.visorSnow;
-    const weatherDrip = this.settings.weather === 'frost34' ? 0.34 : 0.12;
+    const weatherDrip = this.settings.weather === 'frost34'
+      ? 0.34
+      : this.settings.weather === 'snowfall'
+        ? 0.48
+        : this.settings.weather === 'heavy_snow'
+          ? 0.72
+          : this.settings.weather === 'blizzard'
+            ? 0.92
+            : 0.12;
     const splashDrive = snowAmount * (
       this.physics.hockeyStopWall * 2.1 +
       (1.0 - this.physics.groomFactor) * this.physics.carveIntensity * 1.15 +
@@ -828,9 +842,16 @@ export class AlpineSkiGame {
       if (this.comboTimer === 0) this.comboCount = 0;
     }
 
-    const frostFloor = this.settings.visorSnow > 0
-      ? this.settings.visorSnow * (this.settings.weather === 'frost34' ? 0.14 : 0.02)
-      : 0;
+    const frostFactor = this.settings.weather === 'frost34'
+      ? 0.14
+      : this.settings.weather === 'snowfall'
+        ? 0.08
+        : this.settings.weather === 'heavy_snow'
+          ? 0.13
+          : this.settings.weather === 'blizzard'
+            ? 0.18
+            : 0.02;
+    const frostFloor = this.settings.visorSnow > 0 ? this.settings.visorSnow * frostFactor : 0;
     if (this.settings.visorSnow <= 0) {
       this.goggleFrost = 0;
     } else if (this.physics.goggleSplashRate > 0.16) {

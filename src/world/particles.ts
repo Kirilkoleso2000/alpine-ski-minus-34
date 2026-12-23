@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { GraphicsQuality } from '../core/types';
 import { SkiPhysics } from '../physics/skiPhysics';
 import { ALPINE_COMMON_GLSL } from '../shaders/atmosphereGlsl';
-import { AtmosphereUniforms } from './atmosphere';
+import { WeatherPresetId } from '../core/types';
+import { AtmosphereUniforms, WEATHER_SNOW_INTENSITY, WEATHER_WIND } from './atmosphere';
 
 const POWDER_COUNT = 340;
 const CHUNK_COUNT = 180;
-const SNOW_VOLUME_ULTRA = 1900;
+const SNOW_VOLUME_ULTRA = 3240;
 const SNOW_VOLUME_HIGH = 1400;
 const SNOW_VOLUME_PERF = 760;
 const SNOW_BOX_HALF_X = 32;
@@ -62,6 +63,9 @@ export class AlpineParticles {
   private readonly airPosAttr: THREE.BufferAttribute;
   private readonly airPoints: THREE.Points;
   private activeAirCount = SNOW_VOLUME_HIGH;
+  private qualityAirCount = SNOW_VOLUME_HIGH;
+  private snowIntensity = 0.5;
+  private windStrength = 0.5;
 
   constructor(atmo: AtmosphereUniforms) {
     // ================= 1. BACKLIT POWDER PLUMES =================
@@ -375,15 +379,29 @@ export class AlpineParticles {
 
   public setQuality(quality: GraphicsQuality): void {
     if (quality === 'ultra') {
-      this.activeAirCount = SNOW_VOLUME_ULTRA;
+      this.qualityAirCount = SNOW_VOLUME_ULTRA;
       this.chunkRateScale = 1.0;
     } else if (quality === 'high') {
-      this.activeAirCount = SNOW_VOLUME_HIGH;
+      this.qualityAirCount = SNOW_VOLUME_HIGH;
       this.chunkRateScale = 0.85;
     } else {
-      this.activeAirCount = SNOW_VOLUME_PERF;
+      this.qualityAirCount = SNOW_VOLUME_PERF;
       this.chunkRateScale = 0.48;
     }
+    this.updateAirCount();
+  }
+
+  public setWeather(weather: WeatherPresetId): void {
+    this.snowIntensity = WEATHER_SNOW_INTENSITY[weather];
+    this.windStrength = WEATHER_WIND[weather];
+    this.updateAirCount();
+  }
+
+  private updateAirCount(): void {
+    this.activeAirCount = Math.min(
+      SNOW_VOLUME_ULTRA,
+      Math.round(this.qualityAirCount * this.snowIntensity)
+    );
     this.airPoints.geometry.setDrawRange(0, this.activeAirCount);
   }
 
@@ -695,9 +713,9 @@ export class AlpineParticles {
       const seed = this.airSeeds[i];
 
       const gust = Math.sin(elapsed * 0.62 + seed * 24.0);
-      const x = this.airPositions[p3] + (gust * 1.8 + Math.sin(elapsed * 1.1 + seed * 19.0) * 0.65) * dt;
-      const y = this.airPositions[p3 + 1] - (2.8 + seed * 3.8) * dt;
-      const z = this.airPositions[p3 + 2] + (gust * 0.7 + Math.cos(elapsed * 0.9 + seed * 13.0) * 0.45) * dt;
+      const x = this.airPositions[p3] + (gust * (1.0 + this.windStrength * 1.8) + Math.sin(elapsed * 1.1 + seed * 19.0) * 0.65) * dt;
+      const y = this.airPositions[p3 + 1] - (1.8 + seed * 2.8 + this.snowIntensity * 2.8) * dt;
+      const z = this.airPositions[p3 + 2] + (gust * this.windStrength * 2.4 + Math.cos(elapsed * 0.9 + seed * 13.0) * 0.45) * dt;
 
       let dx = x - camX;
       let dy = y - camY;
