@@ -480,8 +480,7 @@ export class SkiPhysics {
         obs.kind === 'tree' ||
         obs.kind === 'rock' ||
         obs.kind === 'lamp' ||
-        obs.kind === 'cannon' ||
-        obs.kind === 'pylon';
+        obs.kind === 'cannon';
       if (
         !obs.nearMissed &&
         canNearMiss &&

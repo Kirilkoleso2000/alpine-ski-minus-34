@@ -390,6 +390,7 @@ export class TrackTerrainMesh {
   public update(track: AlpineTrack, skierZ: number): void {
     const currentStep = Math.floor(-skierZ / this.stepZ);
     if (currentStep === this.lastAnchorStep) return;
+    const advance = currentStep - this.lastAnchorStep;
     this.lastAnchorStep = currentStep;
 
     const posArr = this.posAttr.array as Float32Array;
@@ -400,8 +401,21 @@ export class TrackTerrainMesh {
 
     const startStep = currentStep - this.behindRows;
 
-    let vIdx = 0;
-    for (let r = 0; r < this.rows; r++) {
+    // Keep the fixed index buffer and slide overlapping rows in place. Resets,
+    // backwards jumps and track changes regenerate the complete window.
+    let firstRow = 0;
+    if (advance > 0 && advance < this.rows) {
+      const skip = advance * this.cols;
+      posArr.copyWithin(0, skip * 3);
+      normArr.copyWithin(0, skip * 3);
+      groomArr.copyWithin(0, skip);
+      iceArr.copyWithin(0, skip);
+      tanArr.copyWithin(0, skip * 2);
+      firstRow = this.rows - advance;
+    }
+
+    let vIdx = firstRow * this.cols;
+    for (let r = firstRow; r < this.rows; r++) {
       const z = -(startStep + r) * this.stepZ;
       const cx = track.getCenterX(z);
       const slopeX = track.getCenterSlope(z);

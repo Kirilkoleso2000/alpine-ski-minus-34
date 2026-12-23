@@ -18,9 +18,10 @@ export interface GameSettings {
   bloom: number; // 0 .. 1 (selective HDR bloom multiplier)
   filmGrain: number; // 0 .. 1 (dynamic cinema film grain strength)
   volume: number; // 0 .. 1 master Web Audio gain
-  gogglesEnabled: boolean; // Toggleable ski goggles + delicate snow on visor
+  gogglesEnabled: boolean;
+  visorSnow: number; // 0 .. 2; zero keeps the goggle frame without snow or frost
   quality: GraphicsQuality; // Ultra / High / Performance
-  drsEnabled: boolean; // Dynamic Resolution Scaling (<48 FPS fallback)
+  drsEnabled: boolean; // Adaptive effects and resolution targeting 60 FPS
   showPerfStats: boolean; // Toggleable FPS / draw calls debug monitor
   touchSensitivity: number; // 0.6 .. 1.6 mobile one-finger carving sensitivity
   weather: WeatherPresetId;
@@ -47,7 +48,7 @@ export interface RunTelemetry {
 
 export interface ObstacleCollider {
   id: number;
-  kind: 'tree' | 'rock' | 'pylon' | 'lamp' | 'chalet' | 'cannon' | 'net';
+  kind: 'tree' | 'rock' | 'lamp' | 'chalet' | 'cannon';
   x: number;
   y: number;
   z: number;

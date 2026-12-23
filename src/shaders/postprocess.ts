@@ -11,6 +11,7 @@ export interface PostProcessState {
   bloomScale: number; // 0..1 user bloom intensity slider
   filmGrain: number; // 0..1 user film grain slider
   gogglesEnabled: boolean;
+  visorSnow: number;
   goggleFrost: number; // 0..1 delicate corner frost buildup
   visorFlakes: THREE.Vector4[]; // 6 delicate wet snow specks/droplets (uvX, uvY, radius, alpha)
   bloomStrength: number;
@@ -225,6 +226,7 @@ export class AlpinePostProcessor {
         uGradeTint: { value: new THREE.Color(1, 1, 1) },
         uGogglesEnabled: { value: 1.0 },
         uGoggleFrost: { value: 0.0 },
+        uVisorSnow: { value: 1.0 },
         uVisorFlakes: { value: initFlakes },
         uNearMissFlash: { value: 0.0 },
       },
@@ -248,6 +250,7 @@ export class AlpinePostProcessor {
         uniform vec3 uGradeTint;
         uniform float uGogglesEnabled;
         uniform float uGoggleFrost;
+        uniform float uVisorSnow;
         uniform vec4 uVisorFlakes[FLAKE_COUNT]; // (uvX, uvY, radius, alpha)
         uniform float uNearMissFlash;
 
@@ -322,7 +325,7 @@ export class AlpinePostProcessor {
               float crystal = n1 * 0.55 + n2 * 0.45;
               float cornerStart = 0.90 - uGoggleFrost * 0.22;
               float rimEdge = smoothstep(cornerStart, 1.24, r + (crystal - 0.5) * 0.24);
-              cornerFrost = clamp(rimEdge * uGoggleFrost * 0.72, 0.0, 0.52);
+              cornerFrost = clamp(rimEdge * uGoggleFrost * 0.72 * uVisorSnow, 0.0, 0.52);
               baseUv += (vec2(n1, n2) - 0.5) * (cornerFrost * 0.0085);
             }
 
@@ -343,9 +346,9 @@ export class AlpinePostProcessor {
                 if (mask > 0.005) {
                   // Spherical convex optical refraction bending the world subtly through the wet drop
                   vec2 dropN = delta / max(effR, 0.0001);
-                  baseUv -= dropN * (mask * 0.011);
+                  baseUv -= dropN * (mask * 0.011 * (0.75 + uVisorSnow * 0.25));
                   // Translucent icy crystal interior (delicate, lets background shine through!)
-                  flakeFrost = max(flakeFrost, mask * 0.28);
+                  flakeFrost = max(flakeFrost, mask * (0.20 + uVisorSnow * 0.08));
                   // Crisp tiny specular highlight on upper rim of melting snow droplet
                   float rimGlint = pow(clamp(dot(normalize(vec3(dropN, 0.65)), normalize(vec3(-0.35, 0.65, 0.7))), 0.0, 1.0), 18.0);
                   flakeSpec += rimGlint * mask * 0.55;
@@ -584,6 +587,7 @@ export class AlpinePostProcessor {
     cu.uExposure.value = state.exposure;
     cu.uGradeTint.value.copy(state.gradeTint);
     cu.uGogglesEnabled.value = state.gogglesEnabled ? 1.0 : 0.0;
+    cu.uVisorSnow.value = state.visorSnow;
     cu.uGoggleFrost.value = state.goggleFrost;
     cu.uVisorFlakes.value = state.visorFlakes;
     cu.uNearMissFlash.value = state.nearMissFlash;

@@ -108,6 +108,7 @@ export class AlpineSkiGame {
   private drsAccumSec = 0;
   private lowFpsStreak = 0;
   private highFpsStreak = 0;
+  private adaptiveQuality: GraphicsQuality = 'high';
 
   // Loop & run timers
   private rafId = 0;
@@ -157,6 +158,7 @@ export class AlpineSkiGame {
       filmGrain: 0.30,
       volume: 0.72,
       gogglesEnabled: true,
+      visorSnow: 1.5,
       quality: defaultQuality,
       drsEnabled: true,
       showPerfStats: false,
@@ -178,6 +180,7 @@ export class AlpineSkiGame {
       bloomScale: this.settings.bloom,
       filmGrain: this.settings.filmGrain,
       gogglesEnabled: this.settings.gogglesEnabled,
+      visorSnow: this.settings.visorSnow,
       goggleFrost: 0,
       visorFlakes: this.visorFlakes,
       bloomStrength: 0.48,
@@ -422,6 +425,10 @@ export class AlpineSkiGame {
 
   private updateSettings(patch: Partial<GameSettings>): void {
     Object.assign(this.settings, patch);
+    if (patch.visorSnow !== undefined && patch.visorSnow <= 0) {
+      this.goggleFrost = 0;
+      this.clearVisorFlakes();
+    }
     if (patch.volume !== undefined) {
       this.sound.setVolume(patch.volume);
     }
@@ -437,7 +444,16 @@ export class AlpineSkiGame {
     }
     if (patch.drsEnabled === false && this.drsScale !== 1.0) {
       this.drsScale = 1.0;
+      this.adaptiveQuality = this.settings.quality;
+      this.applyAdaptiveQuality(this.adaptiveQuality);
       this.handleResize();
+    } else if (patch.drsEnabled === false && this.adaptiveQuality !== this.settings.quality) {
+      this.adaptiveQuality = this.settings.quality;
+      this.applyAdaptiveQuality(this.adaptiveQuality);
+    }
+    if (patch.drsEnabled === true) {
+      this.lowFpsStreak = 0;
+      this.highFpsStreak = 0;
     }
     if (patch.showPerfStats !== undefined) {
       this.hud.updatePerfStats(this.perfSnap, patch.showPerfStats);
@@ -445,13 +461,18 @@ export class AlpineSkiGame {
   }
 
   private applyQuality(quality: GraphicsQuality): void {
-    this.postProcessor.setQuality(quality);
-    this.environment.setQuality(quality, this.track, this.helmetCam.camera.position.z);
-    this.particles.setQuality(quality);
+    this.adaptiveQuality = quality;
+    this.applyAdaptiveQuality(quality);
     this.drsScale = 1.0;
     this.lowFpsStreak = 0;
     this.highFpsStreak = 0;
     this.handleResize();
+  }
+
+  private applyAdaptiveQuality(quality: GraphicsQuality): void {
+    this.postProcessor.setQuality(quality);
+    this.environment.setQuality(quality, this.track, this.helmetCam.camera.position.z);
+    this.particles.setQuality(quality);
   }
 
   private handleResize(): void {
@@ -478,8 +499,8 @@ export class AlpineSkiGame {
   }
 
   /**
-   * Spawns delicate translucent snow specks mostly along outer periphery of ski goggles
-   * (rarely 1 tiny speck near mid-ring), never blocking central sightlines!
+   * Spawns translucent snow specks along the goggle periphery; the configured amount
+   * also controls how far into the lens the flakes can collect.
    */
   private spawnVisorFlakes(count: number, allowMidRing: boolean): void {
     for (let n = 0; n < count; n++) {
@@ -488,18 +509,23 @@ export class AlpineSkiGame {
 
       // Distribute around peripheral edges (keep central 0.42 radius completely clear!)
       const angle = Math.random() * Math.PI * 2;
-      const isMid = allowMidRing && Math.random() < 0.24;
-      const radial = isMid ? 0.43 + Math.random() * 0.16 : 0.62 + Math.random() * 0.30;
+      const snowAmount = this.settings.visorSnow;
+      const spread = snowAmount > 1.35 ? (snowAmount - 1.35) / 0.65 : 0;
+      const midChance = clamp(0.18 + spread * 0.52, 0, 0.70);
+      const isMid = allowMidRing && Math.random() < midChance;
+      const radial = isMid
+        ? 0.43 - spread * 0.12 + Math.random() * (0.16 - spread * 0.04)
+        : 0.62 + Math.random() * 0.30;
       const dx = Math.cos(angle);
       const dy = Math.sin(angle);
       const uvX = clamp(0.5 + dx * radial * 0.52, 0.04, 0.96);
       const uvY = clamp(0.5 + dy * radial * 0.50, 0.05, 0.95);
 
       this.flakeAge[idx] = 0;
-      this.flakeLife[idx] = 2.4 + Math.random() * 1.8; // Small flakes melt or blow away in 2.4–4.2s
+      this.flakeLife[idx] = (2.4 + Math.random() * 1.8) * (0.72 + snowAmount * 0.32);
       this.flakeRadius[idx] = isMid
-        ? 0.0075 + Math.random() * 0.005
-        : 0.009 + Math.random() * 0.0075;
+        ? (0.0075 + Math.random() * 0.005) * (0.82 + snowAmount * 0.28)
+        : (0.009 + Math.random() * 0.0075) * (0.82 + snowAmount * 0.28);
       this.flakeDirX[idx] = dx;
       this.flakeDirY[idx] = dy;
       this.visorFlakes[idx].set(uvX, uvY, this.flakeRadius[idx], 0.01);
@@ -507,7 +533,7 @@ export class AlpineSkiGame {
   }
 
   private updateVisorFlakes(dt: number, speedKmh: number): void {
-    if (!this.settings.gogglesEnabled || this.state !== 'playing') {
+    if (!this.settings.gogglesEnabled || this.settings.visorSnow <= 0 || this.state !== 'playing') {
       for (let i = 0; i < VISOR_FLAKE_COUNT; i++) {
         this.visorFlakes[i].w = 0;
       }
@@ -515,14 +541,17 @@ export class AlpineSkiGame {
     }
 
     // Subtle spawn pressure from hockey-stop, deep powder carving, or −34° snowfall
+    const snowAmount = this.settings.visorSnow;
     const weatherDrip = this.settings.weather === 'frost34' ? 0.34 : 0.12;
-    const splashDrive =
+    const splashDrive = snowAmount * (
       this.physics.hockeyStopWall * 2.1 +
       (1.0 - this.physics.groomFactor) * this.physics.carveIntensity * 1.15 +
-      weatherDrip;
+      weatherDrip
+    );
     this.flakeSpawnAccum += splashDrive * dt;
-    if (this.flakeSpawnAccum >= 1.0) {
-      this.flakeSpawnAccum -= 1.0;
+    const spawnThreshold = 1.55 - snowAmount * 0.40;
+    if (this.flakeSpawnAccum >= spawnThreshold) {
+      this.flakeSpawnAccum -= spawnThreshold;
       this.spawnVisorFlakes(1, this.physics.hockeyStopWall > 0.35);
     }
 
@@ -571,7 +600,7 @@ export class AlpineSkiGame {
       this.fpsAccumSec = 0;
     }
 
-    // 2. Dynamic Resolution Scaling (DRS): step down if rolling avg FPS < 48 for 2 consecutive seconds
+    // 2. Adapt effects within the manually selected quality ceiling, then resolution.
     if (!this.settings.drsEnabled || this.isSoftwareGpu || this.state !== 'playing') {
       this.drsAccumFrames = 0;
       this.drsAccumSec = 0;
@@ -585,21 +614,37 @@ export class AlpineSkiGame {
       this.drsAccumFrames = 0;
       this.drsAccumSec = 0;
 
-      if (avgFps < 48) {
+      if (avgFps < 56) {
         this.lowFpsStreak++;
         this.highFpsStreak = 0;
-        if (this.lowFpsStreak >= 2 && this.drsScale > 0.72) {
-          this.drsScale = this.drsScale > 0.9 ? 0.85 : 0.72;
+        if (this.lowFpsStreak >= 2) {
+          if (this.adaptiveQuality === 'ultra' && this.settings.quality === 'ultra') {
+            this.adaptiveQuality = 'high';
+            this.applyAdaptiveQuality(this.adaptiveQuality);
+          } else if (this.adaptiveQuality === 'high' && this.settings.quality !== 'performance') {
+            this.adaptiveQuality = 'performance';
+            this.applyAdaptiveQuality(this.adaptiveQuality);
+          } else if (this.drsScale > 0.72) {
+            this.drsScale = this.drsScale > 0.9 ? 0.85 : 0.72;
+            this.handleResize();
+          }
           this.lowFpsStreak = 0;
-          this.handleResize();
         }
-      } else if (avgFps > 56 && this.drsScale < 1.0) {
+      } else if (avgFps > 60) {
         this.highFpsStreak++;
         this.lowFpsStreak = 0;
         if (this.highFpsStreak >= 3) {
-          this.drsScale = this.drsScale < 0.8 ? 0.85 : 1.0;
+          if (this.drsScale < 1.0) {
+            this.drsScale = this.drsScale < 0.8 ? 0.85 : 1.0;
+            this.handleResize();
+          } else if (this.adaptiveQuality === 'performance' && this.settings.quality !== 'performance') {
+            this.adaptiveQuality = 'high';
+            this.applyAdaptiveQuality(this.adaptiveQuality);
+          } else if (this.adaptiveQuality === 'high' && this.settings.quality === 'ultra') {
+            this.adaptiveQuality = 'ultra';
+            this.applyAdaptiveQuality(this.adaptiveQuality);
+          }
           this.highFpsStreak = 0;
-          this.handleResize();
         }
       } else {
         this.lowFpsStreak = 0;
@@ -611,7 +656,8 @@ export class AlpineSkiGame {
   private frame(now: number): void {
     this.rafId = requestAnimationFrame((t) => this.frame(t));
 
-    const dt = clamp((now - this.lastNow) / 1000, 0.001, 0.05);
+    const frameDt = Math.max(0.001, (now - this.lastNow) / 1000);
+    const dt = clamp(frameDt, 0.001, 0.05);
     this.lastNow = now;
     this.elapsedTotal += dt;
 
@@ -658,6 +704,7 @@ export class AlpineSkiGame {
     this.postState.bloomScale = this.settings.bloom;
     this.postState.filmGrain = this.settings.filmGrain;
     this.postState.gogglesEnabled = this.settings.gogglesEnabled && this.state !== 'menu';
+    this.postState.visorSnow = this.settings.visorSnow;
     this.postState.goggleFrost = this.goggleFrost;
     this.postState.bloomStrength = this.atmosphere.currentBloomStrength;
     this.postState.bloomThreshold = this.atmosphere.currentBloomThreshold;
@@ -665,7 +712,7 @@ export class AlpineSkiGame {
     this.postState.gradeTint.copy(this.atmosphere.currentGradeTint);
 
     this.postProcessor.render(this.scene, this.helmetCam.camera, this.postState);
-    this.updatePerfAndDrs(dt, this.postProcessor.lastDrawCalls);
+    this.updatePerfAndDrs(frameDt, this.postProcessor.lastDrawCalls);
   }
 
   private updateMenuFlyover(dt: number): void {
@@ -767,7 +814,9 @@ export class AlpineSkiGame {
         landedImpactMax,
         this.physics.groomFactor
       );
-      this.spawnVisorFlakes(landedImpactMax > 0.55 ? 2 : 1, true);
+      if (this.settings.visorSnow > 0) {
+        this.spawnVisorFlakes(landedImpactMax > 0.55 ? 2 : 1, true);
+      }
       this.sound.playLanding(landedImpactMax);
       this.input.haptic(Math.round(16 + landedImpactMax * 26));
     }
@@ -779,8 +828,12 @@ export class AlpineSkiGame {
       if (this.comboTimer === 0) this.comboCount = 0;
     }
 
-    const frostFloor = this.settings.weather === 'frost34' ? 0.18 : 0.02;
-    if (this.physics.goggleSplashRate > 0.16) {
+    const frostFloor = this.settings.visorSnow > 0
+      ? this.settings.visorSnow * (this.settings.weather === 'frost34' ? 0.14 : 0.02)
+      : 0;
+    if (this.settings.visorSnow <= 0) {
+      this.goggleFrost = 0;
+    } else if (this.physics.goggleSplashRate > 0.16) {
       this.goggleFrost = clamp(
         this.goggleFrost + this.physics.goggleSplashRate * dt * 0.45,
         frostFloor,

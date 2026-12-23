@@ -27,10 +27,8 @@ const MAX_CAST_SHADOWS = 300;
 const MAX_ROCKS = 120;
 const MAX_AO = 760;
 const MAX_POLES = 180;
-const MAX_PYLONS = 16;
 const MAX_KICKERS = 6;
 const MAX_CHALETS = 12;
-const MAX_NETS = 36;
 const MAX_CANNONS = 12;
 const MAX_LAMP_MASTS = 16;
 
@@ -258,7 +256,7 @@ function buildAlpineRockGeometry(): THREE.BufferGeometry {
     pos.setXYZ(i, off[0], off[1], off[2]);
   }
 
-  const faceted = base.toNonIndexed();
+  const faceted = base.index ? base.toNonIndexed() : base;
   faceted.computeVertexNormals();
   base.dispose();
   return faceted;
@@ -341,65 +339,6 @@ function buildKickerGeometry(): THREE.BufferGeometry {
   return mergeColoredParts(parts);
 }
 
-/**
- * Detailed Steel Alpine Ski-Lift T-Pylon with lattice crossarm braces & 8 visible sheave roller wheels!
- */
-function buildLiftPylonGeometry(): THREE.BufferGeometry {
-  const parts: ColoredPart[] = [];
-
-  const steelR = 0.24;
-  const steelG = 0.30;
-  const steelB = 0.38;
-
-  const tower = new THREE.CylinderGeometry(0.30, 0.58, 17.5, 8);
-  tower.translate(0, 7.6, 0);
-  parts.push({ geo: tower, r: steelR, g: steelG, b: steelB });
-
-  // Maintenance ladder rail along tower
-  const ladder = new THREE.BoxGeometry(0.28, 15.0, 0.08);
-  ladder.translate(0, 7.2, 0.48);
-  parts.push({ geo: ladder, r: 0.18, g: 0.22, b: 0.28 });
-
-  // Main T-crossarm + diagonal support struts
-  const crossArm = new THREE.BoxGeometry(7.8, 0.44, 0.52);
-  crossArm.translate(0, 15.8, 0);
-  parts.push({ geo: crossArm, r: steelR, g: steelG, b: steelB });
-
-  const strutL = new THREE.BoxGeometry(2.7, 0.24, 0.24);
-  strutL.rotateZ(0.45);
-  strutL.translate(-1.45, 14.9, 0);
-  parts.push({ geo: strutL, r: steelR, g: steelG, b: steelB });
-
-  const strutR = new THREE.BoxGeometry(2.7, 0.24, 0.24);
-  strutR.rotateZ(-0.45);
-  strutR.translate(1.45, 14.9, 0);
-  parts.push({ geo: strutR, r: steelR, g: steelG, b: steelB });
-
-  // Dual sheave beam assemblies with 4 individual rubber-rimmed cable rollers per side!
-  for (let s = 0; s < 2; s++) {
-    const side = SIDES[s];
-    const beam = new THREE.BoxGeometry(0.42, 0.34, 2.75);
-    beam.translate(side * 3.55, 15.35, 0);
-    parts.push({ geo: beam, r: 0.30, g: 0.35, b: 0.42 });
-
-    for (let w = 0; w < 4; w++) {
-      const wz = -0.96 + w * 0.64;
-      const wheel = new THREE.CylinderGeometry(0.24, 0.24, 0.12, 10);
-      wheel.rotateZ(Math.PI * 0.5);
-      wheel.translate(side * 3.55, 15.05, wz);
-      parts.push({ geo: wheel, r: 0.12, g: 0.14, b: 0.18 });
-    }
-  }
-
-  return mergeColoredParts(parts);
-}
-
-/**
- * Tall Resort Night-Piste Floodlight Streetlamp Mast (10.2m galvanized steel pole,
- * curved luminaire outreach arm reaching 2.55m toward piste, hood housing, and
- * blazing HDR warm-white LED bulb panel caught by Bloom!).
- * Anchor origin at mast base (0, 0, 0); outreach arm points along +X (rotateY PI for right side!).
- */
 function buildStreetLampGeometry(): THREE.BufferGeometry {
   const parts: ColoredPart[] = [];
 
@@ -580,35 +519,6 @@ function buildSnowCannonGeometry(): THREE.BufferGeometry {
   return mergeColoredParts(parts);
 }
 
-/**
- * Orange Alpine B-Net Safety Fence segment (6m wide x 2.1m tall mesh screen + 3 flexible poles).
- * Mesh panel uses uv.y in [0..0.96] for grid discard; support poles set uv.y = 1.0 so they stay solid!
- */
-function buildSafetyNetGeometry(): THREE.BufferGeometry {
-  const parts: ColoredPart[] = [];
-
-  const screen = new THREE.PlaneGeometry(6.2, 1.95, 1, 1);
-  screen.translate(0, 1.15, 0);
-  const uv = screen.attributes.uv;
-  for (let i = 0; i < uv.count; i++) {
-    uv.setY(i, uv.getY(i) * 0.95);
-  }
-  parts.push({ geo: screen, r: 1.0, g: 0.32, b: 0.06 });
-
-  const poleXs = [-3.05, 0.0, 3.05];
-  for (let p = 0; p < poleXs.length; p++) {
-    const pole = new THREE.CylinderGeometry(0.042, 0.048, 2.45, 6);
-    pole.translate(poleXs[p], 1.1, 0);
-    const pUv = pole.attributes.uv;
-    for (let i = 0; i < pUv.count; i++) {
-      pUv.setY(i, 1.0); // >0.98 keeps pole fully opaque!
-    }
-    parts.push({ geo: pole, r: 0.16, g: 0.19, b: 0.24 });
-  }
-
-  return mergeColoredParts(parts);
-}
-
 function buildMarkerPoleGeometry(): THREE.BufferGeometry {
   const pole = new THREE.CylinderGeometry(0.04, 0.048, 2.65, 6);
   pole.translate(0, 1.18, 0);
@@ -699,9 +609,7 @@ function buildDistantPeaksGeometry(): THREE.BufferGeometry {
 
 /**
  * High-detail instanced Alpine Environment Manager with 2-level Spruce LOD, Night Piste
- * floodlight masts + volumetric cones, alpine timber chalets, orange B-Net safety fences,
- * snow cannons, detailed ski-lift pylons with roller wheels, Ground AO, cast shadows,
- * zero runtime allocations, and full GPU disposal.
+ * floodlight masts, volumetric cones, alpine chalets, snow cannons and soft shadows.
  */
 export class AlpineEnvironment {
   public readonly group = new THREE.Group();
@@ -713,16 +621,12 @@ export class AlpineEnvironment {
   private readonly aoMesh: THREE.InstancedMesh;
   private readonly castShadowMesh: THREE.InstancedMesh;
   private readonly poleMesh: THREE.InstancedMesh;
-  private readonly pylonMesh: THREE.InstancedMesh;
   private readonly kickerMesh: THREE.InstancedMesh;
   private readonly chaletMesh: THREE.InstancedMesh;
-  private readonly safetyNetMesh: THREE.InstancedMesh;
   private readonly cannonMesh: THREE.InstancedMesh;
   private readonly lampMastMesh: THREE.InstancedMesh;
   private readonly lampConeMesh: THREE.InstancedMesh;
   private readonly peaksMesh: THREE.Mesh;
-  private readonly liftCableLine: THREE.Line;
-  private readonly liftCableAttr: THREE.BufferAttribute;
   private readonly finishArchGroup: THREE.Group;
 
   private lastCenterChunk = Number.NaN;
@@ -802,51 +706,14 @@ export class AlpineEnvironment {
     );
     this.poleMesh.frustumCulled = false;
 
-    // 6. Detailed Ski-Lift Pylons (with 8 roller wheels!) & Fog-Faded Steel Cable
+    // 6. Shared material for kickers, chalets, cannons and floodlights
     const propEmissiveMat = createAlpinePropMaterial(atmo, {
-      baseColor: new THREE.Color(0xffffff),
       snowTop: 0.28,
       vertexColors: true,
       useEmissiveAttr: true,
     });
 
-    this.pylonMesh = new THREE.InstancedMesh(buildLiftPylonGeometry(), propEmissiveMat, MAX_PYLONS);
-    this.pylonMesh.frustumCulled = false;
-
-    const cableGeo = new THREE.BufferGeometry();
-    const cablePositions = new Float32Array(MAX_PYLONS * 3);
-    this.liftCableAttr = new THREE.BufferAttribute(cablePositions, 3);
-    cableGeo.setAttribute('position', this.liftCableAttr);
-    const cableMat = new THREE.ShaderMaterial({
-      transparent: true,
-      uniforms: {
-        uFogColor: atmo.uFogColor,
-        uFogDensity: atmo.uFogDensity,
-      },
-      vertexShader: /* glsl */ `
-        varying float vDist;
-        void main() {
-          vec4 worldPos = modelMatrix * vec4(position, 1.0);
-          vDist = length(cameraPosition - worldPos.xyz);
-          gl_Position = projectionMatrix * viewMatrix * worldPos;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uFogColor;
-        uniform float uFogDensity;
-        varying float vDist;
-        void main() {
-          float fade = exp(-vDist * uFogDensity * 1.65) * (1.0 - smoothstep(140.0, 235.0, vDist));
-          if (fade <= 0.01) discard;
-          vec3 col = mix(vec3(0.05, 0.07, 0.10), uFogColor, 1.0 - fade);
-          gl_FragColor = vec4(col, fade * 0.78);
-        }
-      `,
-    });
-    this.liftCableLine = new THREE.Line(cableGeo, cableMat);
-    this.liftCableLine.frustumCulled = false;
-
-    // 7. Plank-Built Wooden Ski Kickers (sharing propEmissiveMat!)
+    // 7. Plank-Built Wooden Ski Kickers
     this.kickerMesh = new THREE.InstancedMesh(buildKickerGeometry(), propEmissiveMat, MAX_KICKERS);
     this.kickerMesh.frustumCulled = false;
 
@@ -858,19 +725,7 @@ export class AlpineEnvironment {
     this.cannonMesh = new THREE.InstancedMesh(buildSnowCannonGeometry(), propEmissiveMat, MAX_CANNONS);
     this.cannonMesh.frustumCulled = false;
 
-    // 10. Orange B-Net Safety Fences on Sharp Outer Curves
-    const netMat = createAlpinePropMaterial(atmo, {
-      baseColor: new THREE.Color(0xffffff),
-      snowTop: 0.08,
-      emissive: 0.22,
-      vertexColors: true,
-      alphaGrid: true,
-      doubleSide: true,
-    });
-    this.safetyNetMesh = new THREE.InstancedMesh(buildSafetyNetGeometry(), netMat, MAX_NETS);
-    this.safetyNetMesh.frustumCulled = false;
-
-    // 11. Night Piste Floodlight Streetlamp Masts + Additive Volumetric Cones
+    // 10. Night Piste Floodlight Streetlamp Masts + Additive Volumetric Cones
     this.lampMastMesh = new THREE.InstancedMesh(
       buildStreetLampGeometry(),
       propEmissiveMat,
@@ -889,11 +744,11 @@ export class AlpineEnvironment {
     this.lampConeMesh.frustumCulled = false;
     this.lampConeMesh.renderOrder = 6;
 
-    // 12. Two-Layer 360° Fractal Alpine Mountain Horizon
+    // 11. Two-Layer 360° Fractal Alpine Mountain Horizon
     this.peaksMesh = new THREE.Mesh(buildDistantPeaksGeometry(), createAlpinePeaksMaterial(atmo));
     this.peaksMesh.frustumCulled = false;
 
-    // 13. Sprint 2500m Finish Gantry Arch
+    // 12. Sprint 2500m Finish Gantry Arch
     this.finishArchGroup = this.buildFinishArch(atmo);
 
     this.group.add(
@@ -904,12 +759,9 @@ export class AlpineEnvironment {
       this.spruceFarMesh,
       this.rockMesh,
       this.poleMesh,
-      this.pylonMesh,
-      this.liftCableLine,
       this.kickerMesh,
       this.chaletMesh,
       this.cannonMesh,
-      this.safetyNetMesh,
       this.lampMastMesh,
       this.lampConeMesh,
       this.finishArchGroup
@@ -1004,10 +856,8 @@ export class AlpineEnvironment {
     let rockCount = 0;
     let aoCount = 0;
     let poleCount = 0;
-    let pylonCount = 0;
     let kickerCount = 0;
     let chaletCount = 0;
-    let netCount = 0;
     let cannonCount = 0;
     let lampCount = 0;
 
@@ -1106,9 +956,7 @@ export class AlpineEnvironment {
       }
     }
 
-    // 3. Per-chunk alpine environment generation (2-LOD spruces, rocks, chalets, B-Nets, snow cannons, lift pylons)
-    const cableArr = this.liftCableAttr.array as Float32Array;
-    let cablePts = 0;
+    // 3. Per-chunk alpine environment generation
     const rng = this.chunkRng;
 
     for (let c = startChunk; c <= endChunk; c++) {
@@ -1134,70 +982,6 @@ export class AlpineEnvironment {
           this.dummy.updateMatrix();
           this.poleMesh.setMatrixAt(poleCount++, this.dummy.matrix);
         }
-      }
-
-      // Orange B-Net Safety Fences curving along sharp outer piste turns!
-      if (cfg.hasSafetyNets && c >= 1 && netCount + 3 < MAX_NETS) {
-        const zMid = zStart - ENV_CHUNK_LEN * 0.5;
-        const curv = track.getCurvature(zMid);
-        if (Math.abs(curv) > 0.0022) {
-          // Outer edge of the turn receives 4 continuous 6m B-Net safety fence segments!
-          const outerSide = curv > 0 ? -1 : 1;
-          for (let n = 0; n < 4 && netCount < MAX_NETS; n++) {
-            const nz = zStart - 8 - n * 6.4;
-            if (nz > 6) continue;
-            const cx = track.getCenterX(nz);
-            const hw = track.getGroomHalfWidth(nz);
-            const slope = track.getCenterSlope(nz);
-            const nx = cx + outerSide * (hw + 1.05);
-            const ny = track.getBaseHeight(nx, nz);
-
-            this.dummy.position.set(nx, ny - 0.15, nz);
-            // Align fence panel along track tangent (PlaneGeometry width runs along X -> rotate ~PI/2)
-            this.dummy.rotation.set(0, Math.atan2(-slope, 1) + Math.PI * 0.5, 0);
-            this.dummy.scale.set(1, 1, 1);
-            this.dummy.updateMatrix();
-            this.safetyNetMesh.setMatrixAt(netCount++, this.dummy.matrix);
-          }
-        }
-      }
-
-      // Steel Ski-Lift Pylons with 8 roller wheels every 2 chunks (~96m) on left flank
-      if (c >= 0 && c % 2 === 0 && pylonCount < MAX_PYLONS) {
-        const lz = zStart - ENV_CHUNK_LEN * 0.5;
-        const cx = track.getCenterX(lz);
-        const hw = track.getGroomHalfWidth(lz);
-        const lx = cx - (hw + 13.0);
-        const ly = track.getBaseHeight(lx, lz);
-        const slope = track.getCenterSlope(lz);
-
-        this.dummy.position.set(lx, ly - 0.3, lz);
-        this.dummy.rotation.set(0, Math.atan2(-slope, 1), 0);
-        this.dummy.scale.set(1, 1, 1);
-        this.dummy.updateMatrix();
-        this.pylonMesh.setMatrixAt(pylonCount++, this.dummy.matrix);
-
-        if (aoCount < MAX_AO) {
-          this.placeContactAo(track, lx, ly, lz, 4.8, aoCount++);
-        }
-
-        const cablePtr = cablePts * 3;
-        cableArr[cablePtr] = lx + 3.55;
-        cableArr[cablePtr + 1] = ly + 15.1;
-        cableArr[cablePtr + 2] = lz;
-        cablePts++;
-
-        const pylonId = c * 10000 + 999;
-        this.activeObstacles.push({
-          id: pylonId,
-          kind: 'pylon',
-          x: lx,
-          y: ly,
-          z: lz,
-          radius: 0.72,
-          height: 15.0,
-          nearMissed: this.prevNearMissed.has(pylonId),
-        });
       }
 
       // Scenic Alpine Timber Chalets with Warm Glowing Windows every 3 chunks (~144m)
@@ -1447,17 +1231,11 @@ export class AlpineEnvironment {
     this.poleMesh.count = poleCount;
     this.poleMesh.instanceMatrix.needsUpdate = true;
 
-    this.pylonMesh.count = pylonCount;
-    this.pylonMesh.instanceMatrix.needsUpdate = true;
-
     this.kickerMesh.count = kickerCount;
     this.kickerMesh.instanceMatrix.needsUpdate = true;
 
     this.chaletMesh.count = chaletCount;
     this.chaletMesh.instanceMatrix.needsUpdate = true;
-
-    this.safetyNetMesh.count = netCount;
-    this.safetyNetMesh.instanceMatrix.needsUpdate = true;
 
     this.cannonMesh.count = cannonCount;
     this.cannonMesh.instanceMatrix.needsUpdate = true;
@@ -1468,8 +1246,6 @@ export class AlpineEnvironment {
     this.lampConeMesh.count = this.quality === 'performance' ? 0 : lampCount;
     this.lampConeMesh.instanceMatrix.needsUpdate = true;
 
-    this.liftCableLine.geometry.setDrawRange(0, cablePts);
-    this.liftCableAttr.needsUpdate = true;
   }
 
   private placeContactAo(

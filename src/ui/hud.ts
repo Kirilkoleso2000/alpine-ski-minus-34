@@ -78,6 +78,7 @@ export class AlpineHud {
   private distValEl!: HTMLElement;
   private bloomValEl!: HTMLElement;
   private grainValEl!: HTMLElement;
+  private visorSnowValEl!: HTMLElement;
   private volValEl!: HTMLElement;
   private sensValEl!: HTMLElement;
   private gogglesToggleEl!: HTMLElement;
@@ -320,6 +321,14 @@ export class AlpineHud {
 
             <div class="setting-row">
               <div class="setting-head">
+                <span>Снег на визоре</span>
+                <span class="setting-val" id="val-visor-snow">${Math.round(settings.visorSnow * 100)}%</span>
+              </div>
+              <input type="range" id="slider-visor-snow" min="0" max="200" step="1" value="${Math.round(settings.visorSnow * 100)}" aria-label="Снег на визоре" />
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-head">
                 <span>Звук</span>
                 <span class="setting-val" id="val-vol">${Math.round(settings.volume * 100)}%</span>
               </div>
@@ -412,6 +421,7 @@ export class AlpineHud {
     this.distValEl = this.root.querySelector('#val-dist')!;
     this.bloomValEl = this.root.querySelector('#val-bloom')!;
     this.grainValEl = this.root.querySelector('#val-grain')!;
+    this.visorSnowValEl = this.root.querySelector('#val-visor-snow')!;
     this.volValEl = this.root.querySelector('#val-vol')!;
     this.sensValEl = this.root.querySelector('#val-sens')!;
     this.gogglesToggleEl = this.root.querySelector('#toggle-goggles')!;
@@ -508,6 +518,13 @@ export class AlpineHud {
       const pct = Number(grainSlider.value);
       this.grainValEl.textContent = `${pct}%`;
       this.callbacks.onSettingsChange({ filmGrain: pct / 100 });
+    });
+
+    const visorSnowSlider = this.root.querySelector('#slider-visor-snow') as HTMLInputElement;
+    visorSnowSlider.addEventListener('input', () => {
+      const pct = Number(visorSnowSlider.value);
+      this.visorSnowValEl.textContent = `${pct}%`;
+      this.callbacks.onSettingsChange({ visorSnow: pct / 100 });
     });
 
     const volSlider = this.root.querySelector('#slider-vol') as HTMLInputElement;

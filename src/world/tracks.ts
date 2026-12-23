@@ -21,7 +21,6 @@ export interface TrackConfig {
   iceAmount: number; // 0..1 wind-scoured glazed ice patches
   hasStreetLamps: boolean; // Tall illuminated floodlight masts lining piste
   hasChalets: boolean;
-  hasSafetyNets: boolean;
   hasSnowCannons: boolean;
   dynamicBiomes: boolean; // Endless backcountry biome transitions
 }
@@ -55,7 +54,6 @@ export const TRACK_CONFIGS: Record<TrackId, TrackConfig> = {
     iceAmount: 0.14,
     hasStreetLamps: false,
     hasChalets: true,
-    hasSafetyNets: true,
     hasSnowCannons: true,
     dynamicBiomes: false,
   },
@@ -80,7 +78,6 @@ export const TRACK_CONFIGS: Record<TrackId, TrackConfig> = {
     iceAmount: 0.28,
     hasStreetLamps: true,
     hasChalets: true,
-    hasSafetyNets: true,
     hasSnowCannons: true,
     dynamicBiomes: false,
   },
@@ -105,7 +102,6 @@ export const TRACK_CONFIGS: Record<TrackId, TrackConfig> = {
     iceAmount: 0.66,
     hasStreetLamps: false,
     hasChalets: true,
-    hasSafetyNets: false,
     hasSnowCannons: false,
     dynamicBiomes: false,
   },
@@ -130,7 +126,6 @@ export const TRACK_CONFIGS: Record<TrackId, TrackConfig> = {
     iceAmount: 0.32,
     hasStreetLamps: false,
     hasChalets: true,
-    hasSafetyNets: true,
     hasSnowCannons: true,
     dynamicBiomes: true,
   },

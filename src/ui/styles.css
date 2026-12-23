@@ -398,6 +398,18 @@ body,
   -webkit-backdrop-filter: blur(14px);
 }
 
+@media (max-height: 760px) {
+  .overlay-backdrop { align-items: flex-start; }
+  .panel-pause { padding: 12px 16px; gap: 7px; }
+  .panel-pause .title-block h1 { font-size: 19px !important; }
+  .panel-pause .seg-btn { min-height: 30px; padding: 5px 7px; }
+  .panel-pause .setting-row { gap: 2px; }
+  .panel-pause input[type='range'] { height: 3px; }
+  .panel-pause .toggles-stack { padding: 1px 0; }
+  .panel-pause .toggle-row { min-height: 28px; }
+  .panel-pause .action-row > button { min-height: 38px; padding: 8px 12px; }
+}
+
 /* 4-Track Selector Cards */
 .track-list {
   display: flex;
@@ -770,7 +782,9 @@ input[type='range']::-moz-range-thumb {
     width: 132px;
   }
   .overlay-backdrop {
-    align-items: flex-end;
+    align-items: center;
+    padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+      max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
     background: linear-gradient(
       0deg,
       rgba(6, 11, 18, 0.94) 0%,

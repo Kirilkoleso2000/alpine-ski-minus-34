@@ -402,7 +402,7 @@ export function createCastShadowMaterial(atmo: AtmosphereUniforms): THREE.Shader
 }
 
 /**
- * Custom GLSL shader for wooden kickers, safety nets, lift pylons, snow cannons, streetlamp masts,
+ * Custom GLSL shader for wooden kickers, snow cannons, streetlamp masts,
  * and alpine timber chalets with HDR emissive elements (aEmissiveMask > 0 for glowing lamp bulbs
  * and cozy warm golden chalet windows picked up cleanly by Selective Bloom!).
  */
@@ -414,18 +414,13 @@ export function createAlpinePropMaterial(
     emissive?: number;
     vertexColors?: boolean;
     useEmissiveAttr?: boolean;
-    alphaGrid?: boolean;
-    doubleSide?: boolean;
   } = {}
 ): THREE.ShaderMaterial {
   const baseCol = options.baseColor ?? new THREE.Color(0xffffff);
   return new THREE.ShaderMaterial({
     vertexColors: options.vertexColors ?? false,
-    transparent: options.alphaGrid ?? false,
-    side: options.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
     defines: {
       ...(options.useEmissiveAttr ? { USE_EMISSIVE_ATTR: 1 } : {}),
-      ...(options.alphaGrid ? { USE_ALPHA_GRID: 1 } : {}),
     },
     uniforms: {
       uBaseColor: { value: baseCol },
@@ -452,11 +447,9 @@ export function createAlpinePropMaterial(
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       varying vec3 vColor;
-      varying vec2 vUv;
       varying float vEmissive;
 
       void main() {
-        vUv = uv;
         #ifdef USE_EMISSIVE_ATTR
           vEmissive = aEmissive;
         #else
@@ -504,28 +497,11 @@ export function createAlpinePropMaterial(
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       varying vec3 vColor;
-      varying vec2 vUv;
       varying float vEmissive;
 
       void main() {
         vec3 N = normalize(vWorldNormal);
         vec3 L = normalize(uSunDir);
-
-        float alpha = 1.0;
-        #ifdef USE_ALPHA_GRID
-          // Orange B-Net safety fence mesh grid pattern (keeps support poles opaque via vUv.y > 0.99)
-          if (vUv.y < 0.98) {
-            vec2 g = fract(vUv * vec2(26.0, 9.0));
-            float line = max(
-              smoothstep(0.16, 0.05, min(g.x, 1.0 - g.x)),
-              smoothstep(0.18, 0.05, min(g.y, 1.0 - g.y))
-            );
-            // Solid top & bottom safety tape bands
-            float tape = step(0.86, vUv.y) + step(vUv.y, 0.12);
-            alpha = clamp(max(line * 0.85, tape), 0.0, 1.0);
-            if (alpha < 0.15) discard;
-          }
-        #endif
 
         vec3 albedo = uBaseColor * vColor;
         // Subtle procedural timber / metal grain variation
@@ -559,7 +535,7 @@ export function createAlpinePropMaterial(
           color, vWorldPos, cameraPosition, L,
           uFogColor, uSunMieColor, uFogDensity, uHeightFalloff, uMieStrength
         );
-        gl_FragColor = vec4(color, alpha);
+        gl_FragColor = vec4(color, 1.0);
       }
     `,
   });
