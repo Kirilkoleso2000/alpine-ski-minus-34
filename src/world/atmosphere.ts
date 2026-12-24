@@ -80,7 +80,7 @@ export const WEATHER_PRESETS: Record<WeatherPresetId, WeatherPresetConfig> = {
   },
   frost34: {
     id: 'frost34',
-    label: 'МОРОЗ −34°',
+    label: 'FROST −34°',
     sunDir: new THREE.Vector3(0.42, 0.175, -0.89).normalize(),
     sunColor: new THREE.Color().setRGB(1.04, 1.18, 1.34),
     skyShadowColor: new THREE.Color().setRGB(0.095, 0.195, 0.34),
@@ -102,7 +102,7 @@ export const WEATHER_PRESETS: Record<WeatherPresetId, WeatherPresetConfig> = {
   },
   night: {
     id: 'night',
-    label: 'НОЧЬ',
+    label: 'NIGHT',
     sunDir: new THREE.Vector3(-0.34, 0.52, -0.78).normalize(),
     sunColor: new THREE.Color().setRGB(0.030, 0.056, 0.125),
     skyShadowColor: new THREE.Color().setRGB(0.0038, 0.0088, 0.024),
@@ -123,7 +123,7 @@ export const WEATHER_PRESETS: Record<WeatherPresetId, WeatherPresetConfig> = {
     exposure: 1.04,
   },
   snowfall: {
-    id: 'snowfall', label: 'СНЕГОПАД',
+    id: 'snowfall', label: 'SNOWFALL',
     sunDir: new THREE.Vector3(-0.42, 0.21, -0.88).normalize(),
     sunColor: new THREE.Color().setRGB(1.16, 1.25, 1.38),
     skyShadowColor: new THREE.Color().setRGB(0.13, 0.22, 0.36),
@@ -138,7 +138,7 @@ export const WEATHER_PRESETS: Record<WeatherPresetId, WeatherPresetConfig> = {
     bloomStrength: 0.4, bloomThreshold: 1.2, exposure: 0.96,
   },
   heavy_snow: {
-    id: 'heavy_snow', label: 'СИЛЬНЫЙ СНЕГ',
+    id: 'heavy_snow', label: 'HEAVY SNOW',
     sunDir: new THREE.Vector3(-0.38, 0.18, -0.9).normalize(),
     sunColor: new THREE.Color().setRGB(1.04, 1.14, 1.28),
     skyShadowColor: new THREE.Color().setRGB(0.16, 0.24, 0.36),
@@ -153,7 +153,7 @@ export const WEATHER_PRESETS: Record<WeatherPresetId, WeatherPresetConfig> = {
     bloomStrength: 0.34, bloomThreshold: 1.24, exposure: 0.9,
   },
   blizzard: {
-    id: 'blizzard', label: 'МЕТЕЛЬ',
+    id: 'blizzard', label: 'BLIZZARD',
     sunDir: new THREE.Vector3(-0.3, 0.13, -0.94).normalize(),
     sunColor: new THREE.Color().setRGB(0.9, 1.0, 1.12),
     skyShadowColor: new THREE.Color().setRGB(0.19, 0.25, 0.34),

@@ -122,8 +122,8 @@ export class AlpineHud {
         cfg.mode === 'sprint'
           ? pb !== null
             ? `<span class="track-pb tabular" data-pb="${id}">PB ${formatTime(pb)} · GHOST</span>`
-            : `<span class="track-pb muted" data-pb="${id}">НЕТ РЕКОРДА</span>`
-          : `<span class="track-pb muted" data-pb="${id}">СМЕНА БИОМОВ</span>`;
+            : `<span class="track-pb muted" data-pb="${id}">NO RECORD</span>`
+          : `<span class="track-pb muted" data-pb="${id}">BIOME SHIFT</span>`;
       return `
         <button type="button" class="track-card ${id === selectedTrack ? 'active' : ''}" data-track="${id}">
           <div class="track-card-top">
@@ -140,9 +140,9 @@ export class AlpineHud {
   private buildPauseTrackButtonsHtml(selectedTrack: TrackId): string {
     const shortLabels: Record<TrackId, string> = {
       alpenglow_ridge: 'Alpenglow',
-      night_piste: 'Ночь · Фонари',
-      north_timber: 'Лес −34°',
-      backcountry_endless: 'Фрирайд ∞',
+      night_piste: 'Night · Floodlights',
+      north_timber: 'Forest −34°',
+      backcountry_endless: 'Freeride ∞',
     };
     return TRACK_ORDER.map(
       (id) =>
@@ -166,7 +166,7 @@ export class AlpineHud {
               <div class="hud-split tabular" id="hud-split" style="display:none"></div>
             </div>
             <div class="hud-dist-row tabular">
-              <span id="hud-dist">0 / 2500 м</span>
+              <span id="hud-dist">0 / 2500 m</span>
             </div>
             <div class="hud-progress-track" id="hud-progress-track">
               <div class="hud-progress-fill" id="hud-progress-fill"></div>
@@ -183,9 +183,9 @@ export class AlpineHud {
               <span class="hud-chip-key">L</span>
             </button>
             <button class="hud-chip-btn hud-desktop-only" id="btn-hud-pause-desktop" type="button">
-              ПАУЗА<span class="hud-chip-key">ESC</span>
+              PAUSE<span class="hud-chip-key">ESC</span>
             </button>
-            <button class="hud-pause-icon hud-mobile-only" id="btn-hud-pause-mobile" type="button" aria-label="Пауза">
+            <button class="hud-pause-icon hud-mobile-only" id="btn-hud-pause-mobile" type="button" aria-label="Pause">
               <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
                 <rect x="3" y="2.5" width="3.4" height="11" rx="0.8"/>
                 <rect x="9.6" y="2.5" width="3.4" height="11" rx="0.8"/>
@@ -201,26 +201,26 @@ export class AlpineHud {
 
         <!-- 3-SECOND FIRST-RUN BUTTONLESS MOBILE GESTURE HINT -->
         <div class="gesture-hint hidden" id="touch-gesture-hint">
-          <div class="gesture-hint-row"><span>← · →</span> Води пальцем: карвинг</div>
-          <div class="gesture-hint-row"><span>↑ Удерж.</span> Группировка · <span>↓</span> Хоккей-стоп</div>
-          <div class="gesture-hint-row"><span>↑ Флик</span> или 2-й палец: прыжок</div>
+          <div class="gesture-hint-row"><span>← · →</span> Swipe: carving</div>
+          <div class="gesture-hint-row"><span>↑ Hold</span> Tuck · <span>↓</span> Hockey stop</div>
+          <div class="gesture-hint-row"><span>↑ Flick</span> or 2nd finger: jump</div>
         </div>
 
         <div class="hud-bottom">
           <div class="hud-speed-block">
             <div class="hud-speed-row">
               <div class="hud-speed-val tabular" id="hud-speed">0</div>
-              <div class="hud-speed-unit">КМ/Ч</div>
+              <div class="hud-speed-unit">KM/H</div>
             </div>
-            <div class="hud-surface-tag" id="hud-surface">ВЕЛЬВЕТ</div>
+            <div class="hud-surface-tag" id="hud-surface">VELVET</div>
           </div>
 
           <div class="hud-hints hud-desktop-only">
-            <span>A/D Карвинг</span>
-            <span>W Разгон</span>
-            <span>S Стоп</span>
-            <span>Space Прыжок</span>
-            <span>R Рестарт</span>
+            <span>A/D Carve</span>
+            <span>W Tuck</span>
+            <span>S Stop</span>
+            <span>Space Jump</span>
+            <span>R Restart</span>
           </div>
         </div>
       </div>
@@ -231,36 +231,36 @@ export class AlpineHud {
           <div class="title-block">
             <h1>ALPINE SKI // −34°</h1>
             <p class="title-sub">
-              Скоростной спуск от первого лица в оптике GoPro. Выберите трассу и выходите на старт.
+              First-person downhill speed run through GoPro optics. Pick a track and drop in.
             </p>
           </div>
 
           <div class="seg-group">
-            <div class="seg-label">Выбор трассы</div>
+            <div class="seg-label">Track</div>
             <div class="track-list" id="menu-track-list">
               ${this.buildTrackCardsHtml(initialTrack, trackBestTimes)}
             </div>
           </div>
 
           <div class="seg-group">
-            <div class="seg-label">Освещение и погода [L]</div>
+            <div class="seg-label">Light and weather [L]</div>
             <div class="seg-row" data-group="weather">
-              <button type="button" class="seg-btn ${settings.weather === 'alpenglow' ? 'active' : ''}" data-weather="alpenglow">Закат</button>
-              <button type="button" class="seg-btn ${settings.weather === 'frost34' ? 'active' : ''}" data-weather="frost34">Мороз −34°</button>
-              <button type="button" class="seg-btn ${settings.weather === 'night' ? 'active' : ''}" data-weather="night">Ночь</button>
-              <button type="button" class="seg-btn ${settings.weather === 'snowfall' ? 'active' : ''}" data-weather="snowfall">Снег</button>
-              <button type="button" class="seg-btn ${settings.weather === 'heavy_snow' ? 'active' : ''}" data-weather="heavy_snow">Сильный</button>
-              <button type="button" class="seg-btn ${settings.weather === 'blizzard' ? 'active' : ''}" data-weather="blizzard">Метель</button>
+              <button type="button" class="seg-btn ${settings.weather === 'alpenglow' ? 'active' : ''}" data-weather="alpenglow">Sunset</button>
+              <button type="button" class="seg-btn ${settings.weather === 'frost34' ? 'active' : ''}" data-weather="frost34">Frost −34°</button>
+              <button type="button" class="seg-btn ${settings.weather === 'night' ? 'active' : ''}" data-weather="night">Night</button>
+              <button type="button" class="seg-btn ${settings.weather === 'snowfall' ? 'active' : ''}" data-weather="snowfall">Snow</button>
+              <button type="button" class="seg-btn ${settings.weather === 'heavy_snow' ? 'active' : ''}" data-weather="heavy_snow">Heavy</button>
+              <button type="button" class="seg-btn ${settings.weather === 'blizzard' ? 'active' : ''}" data-weather="blizzard">Blizzard</button>
             </div>
           </div>
 
-          <button type="button" class="btn-primary" id="btn-start">Старт спуска</button>
+          <button type="button" class="btn-primary" id="btn-start">Start run</button>
 
           <div class="controls-summary">
             ${
               this.isTouch
-                ? 'Управление жестами одним пальцем: ←→ карвинг · ↑ удержание — группировка · ↓ тормоз · резкий флик ↑ или тап 2-м пальцем — прыжок'
-                : 'ПК: A/D карвинг · W разгон · S хоккей-стоп · Space прыжок · R рестарт · L погода<br/>Смартфон: жесты одним пальцем по всему экрану без кнопок'
+                ? 'One-finger gestures: ←→ carve · ↑ hold tuck · ↓ brake · quick ↑ flick or 2nd-finger tap jumps'
+                : 'Desktop: A/D carve · W tuck · S hockey stop · Space jump · R restart · L weather<br/>Phone: one-finger gestures anywhere on screen, no buttons'
             }
           </div>
         </div>
@@ -270,18 +270,18 @@ export class AlpineHud {
       <div class="overlay-backdrop hidden" id="overlay-pause">
         <div class="panel panel-pause ui-interactive">
           <div class="title-block">
-            <h1 style="font-size:22px">Пауза и оптика</h1>
+            <h1 style="font-size:22px">Pause and optics</h1>
           </div>
 
           <div class="seg-group">
-            <div class="seg-label">Трасса</div>
+            <div class="seg-label">Track</div>
             <div class="seg-grid-2" data-group="pause-track">
               ${this.buildPauseTrackButtonsHtml(initialTrack)}
             </div>
           </div>
 
           <div class="seg-group">
-            <div class="seg-label">Качество графики</div>
+            <div class="seg-label">Graphics quality</div>
             <div class="seg-row" data-group="quality">
               <button type="button" class="seg-btn ${settings.quality === 'ultra' ? 'active' : ''}" data-quality="ultra">Ultra</button>
               <button type="button" class="seg-btn ${settings.quality === 'high' ? 'active' : ''}" data-quality="high">High</button>
@@ -292,15 +292,15 @@ export class AlpineHud {
           <div class="optics-grid">
             <div class="setting-row">
               <div class="setting-head">
-                <span>Фокусное</span>
-                <span class="setting-val" id="val-focal">${settings.focalMm.toFixed(1)} мм</span>
+                <span>Focal length</span>
+                <span class="setting-val" id="val-focal">${settings.focalMm.toFixed(1)} mm</span>
               </div>
               <input type="range" id="slider-focal" min="15" max="20" step="0.5" value="${settings.focalMm}" />
             </div>
 
             <div class="setting-row">
               <div class="setting-head">
-                <span>Дисторсия</span>
+                <span>Distortion</span>
                 <span class="setting-val" id="val-dist">${Math.round(settings.distortion * 100)}%</span>
               </div>
               <input type="range" id="slider-dist" min="0" max="100" step="1" value="${Math.round(settings.distortion * 100)}" />
@@ -316,7 +316,7 @@ export class AlpineHud {
 
             <div class="setting-row">
               <div class="setting-head">
-                <span>Зерно плёнки</span>
+                <span>Film grain</span>
                 <span class="setting-val" id="val-grain">${Math.round(settings.filmGrain * 100)}%</span>
               </div>
               <input type="range" id="slider-grain" min="0" max="100" step="1" value="${Math.round(settings.filmGrain * 100)}" />
@@ -324,15 +324,15 @@ export class AlpineHud {
 
             <div class="setting-row">
               <div class="setting-head">
-                <span>Снег на визоре</span>
+                <span>Visor snow</span>
                 <span class="setting-val" id="val-visor-snow">${Math.round(settings.visorSnow * 100)}%</span>
               </div>
-              <input type="range" id="slider-visor-snow" min="0" max="200" step="1" value="${Math.round(settings.visorSnow * 100)}" aria-label="Снег на визоре" />
+              <input type="range" id="slider-visor-snow" min="0" max="200" step="1" value="${Math.round(settings.visorSnow * 100)}" aria-label="Visor snow" />
             </div>
 
             <div class="setting-row">
               <div class="setting-head">
-                <span>Звук</span>
+                <span>Volume</span>
                 <span class="setting-val" id="val-vol">${Math.round(settings.volume * 100)}%</span>
               </div>
               <input type="range" id="slider-vol" min="0" max="100" step="1" value="${Math.round(settings.volume * 100)}" />
@@ -340,7 +340,7 @@ export class AlpineHud {
 
             <div class="setting-row">
               <div class="setting-head">
-                <span>Чувств. жестов</span>
+                <span>Gesture sensitivity</span>
                 <span class="setting-val" id="val-sens">${Math.round(settings.touchSensitivity * 100)}%</span>
               </div>
               <input type="range" id="slider-sens" min="60" max="160" step="5" value="${Math.round(settings.touchSensitivity * 100)}" />
@@ -349,34 +349,34 @@ export class AlpineHud {
 
           <div class="toggles-stack">
             <div class="toggle-row" id="row-goggles">
-              <span>Маска и снег на визоре</span>
+              <span>Goggles and visor snow</span>
               <div class="toggle-switch ${settings.gogglesEnabled ? 'on' : ''}" id="toggle-goggles"></div>
             </div>
             <div class="toggle-row" id="row-drs">
-              <span>Динамическое разрешение (DRS)</span>
+              <span>Dynamic resolution (DRS)</span>
               <div class="toggle-switch ${settings.drsEnabled ? 'on' : ''}" id="toggle-drs"></div>
             </div>
             <div class="toggle-row" id="row-perf">
-              <span>Счётчик FPS / Draw Calls</span>
+              <span>FPS / Draw Calls counter</span>
               <div class="toggle-switch ${settings.showPerfStats ? 'on' : ''}" id="toggle-perf"></div>
             </div>
           </div>
 
           <div class="seg-group">
-            <div class="seg-label">Погода [L]</div>
+            <div class="seg-label">Weather [L]</div>
             <div class="seg-row" data-group="weather">
-              <button type="button" class="seg-btn ${settings.weather === 'alpenglow' ? 'active' : ''}" data-weather="alpenglow">Закат</button>
-              <button type="button" class="seg-btn ${settings.weather === 'frost34' ? 'active' : ''}" data-weather="frost34">Мороз −34°</button>
-              <button type="button" class="seg-btn ${settings.weather === 'night' ? 'active' : ''}" data-weather="night">Ночь</button>
-              <button type="button" class="seg-btn ${settings.weather === 'snowfall' ? 'active' : ''}" data-weather="snowfall">Снег</button>
-              <button type="button" class="seg-btn ${settings.weather === 'heavy_snow' ? 'active' : ''}" data-weather="heavy_snow">Сильный</button>
-              <button type="button" class="seg-btn ${settings.weather === 'blizzard' ? 'active' : ''}" data-weather="blizzard">Метель</button>
+              <button type="button" class="seg-btn ${settings.weather === 'alpenglow' ? 'active' : ''}" data-weather="alpenglow">Sunset</button>
+              <button type="button" class="seg-btn ${settings.weather === 'frost34' ? 'active' : ''}" data-weather="frost34">Frost −34°</button>
+              <button type="button" class="seg-btn ${settings.weather === 'night' ? 'active' : ''}" data-weather="night">Night</button>
+              <button type="button" class="seg-btn ${settings.weather === 'snowfall' ? 'active' : ''}" data-weather="snowfall">Snow</button>
+              <button type="button" class="seg-btn ${settings.weather === 'heavy_snow' ? 'active' : ''}" data-weather="heavy_snow">Heavy</button>
+              <button type="button" class="seg-btn ${settings.weather === 'blizzard' ? 'active' : ''}" data-weather="blizzard">Blizzard</button>
             </div>
           </div>
 
           <div class="action-row">
-            <button type="button" class="btn-primary" id="btn-resume">Продолжить</button>
-            <button type="button" class="btn-secondary" id="btn-pause-restart">Рестарт [R]</button>
+            <button type="button" class="btn-primary" id="btn-resume">Resume</button>
+            <button type="button" class="btn-secondary" id="btn-pause-restart">Restart [R]</button>
           </div>
         </div>
       </div>
@@ -385,15 +385,15 @@ export class AlpineHud {
       <div class="overlay-backdrop hidden" id="overlay-result">
         <div class="panel panel-pause ui-interactive">
           <div class="title-block">
-            <h1 id="result-heading" style="font-size:28px">Финиш</h1>
+            <h1 id="result-heading" style="font-size:28px">Finish</h1>
             <p class="title-sub" id="result-sub"></p>
           </div>
 
           <div class="stats-grid" id="result-stats"></div>
 
           <div class="action-row">
-            <button type="button" class="btn-primary" id="btn-result-restart">Новый заезд [R]</button>
-            <button type="button" class="btn-secondary" id="btn-result-menu">Трассы и оптика</button>
+            <button type="button" class="btn-primary" id="btn-result-restart">New run [R]</button>
+            <button type="button" class="btn-secondary" id="btn-result-menu">Tracks and optics</button>
           </div>
         </div>
       </div>
@@ -501,7 +501,7 @@ export class AlpineHud {
     const focalSlider = this.root.querySelector('#slider-focal') as HTMLInputElement;
     focalSlider.addEventListener('input', () => {
       const mm = Number(focalSlider.value);
-      this.focalValEl.textContent = `${mm.toFixed(1)} мм`;
+      this.focalValEl.textContent = `${mm.toFixed(1)} mm`;
       this.callbacks.onSettingsChange({ focalMm: mm });
     });
 
@@ -596,7 +596,7 @@ export class AlpineHud {
         el.textContent = `PB ${formatTime(pb)} · GHOST`;
         el.classList.remove('muted');
       } else {
-        el.textContent = 'НЕТ РЕКОРДА';
+        el.textContent = 'NO RECORD';
         el.classList.add('muted');
       }
     }
@@ -662,34 +662,34 @@ export class AlpineHud {
     if (resultData && (state === 'finished' || state === 'crashed')) {
       const t = resultData.telemetry;
       if (resultData.crashed) {
-        this.resultHeadingEl.textContent = 'Столкновение';
+      this.resultHeadingEl.textContent = 'Crash';
         this.resultSubEl.textContent =
           resultData.mode === 'sprint'
-            ? `${cfg.name} · сход на ${Math.round(t.distanceM)} м. Нажмите R для мгновенного рестарта.`
-            : `${cfg.name} · дистанция ${Math.round(t.distanceM)} м. Нажмите R для нового спуска.`;
+            ? `${cfg.name} · crashed at ${Math.round(t.distanceM)} m. Press R to restart instantly.`
+            : `${cfg.name} · distance ${Math.round(t.distanceM)} m. Press R for a new run.`;
       } else {
         this.resultHeadingEl.textContent = resultData.newRecord
-          ? `Рекорд · ${cfg.name}`
-          : `Финиш · ${cfg.name}`;
+          ? `Record · ${cfg.name}`
+          : `Finish · ${cfg.name}`;
         this.resultSubEl.textContent = resultData.newRecord
-          ? 'Ghost-призрак этой трассы сохранён в localStorage.'
+          ? 'This track’s ghost run is saved to localStorage.'
           : bestSprintSec !== null
-            ? `Лучшее время трассы: ${formatTime(bestSprintSec)}`
-            : 'Спринт завершён.';
+            ? `Track best time: ${formatTime(bestSprintSec)}`
+            : 'Sprint complete.';
       }
 
       this.resultStatsEl.innerHTML = `
         <div class="stat-item">
-          <span class="stat-label">Время</span>
+          <span class="stat-label">Time</span>
           <span class="stat-value">${formatTime(t.elapsedSec)}</span>
         </div>
         <div class="stat-item">
-          <span class="stat-label">Дистанция</span>
-          <span class="stat-value">${Math.round(t.distanceM)} м</span>
+          <span class="stat-label">Distance</span>
+          <span class="stat-value">${Math.round(t.distanceM)} m</span>
         </div>
         <div class="stat-item">
-          <span class="stat-label">Макс. скорость</span>
-          <span class="stat-value">${Math.round(t.maxSpeedKmh)} км/ч</span>
+          <span class="stat-label">Top speed</span>
+          <span class="stat-value">${Math.round(t.maxSpeedKmh)} km/h</span>
         </div>
         <div class="stat-item">
           <span class="stat-label">Near-Miss</span>
@@ -727,7 +727,7 @@ export class AlpineHud {
 
     const distRounded = Math.round(t.distanceM);
     const distText =
-      mode === 'sprint' ? `${distRounded} / ${t.targetDistanceM} м` : `${distRounded} м`;
+      mode === 'sprint' ? `${distRounded} / ${t.targetDistanceM} m` : `${distRounded} m`;
     if (distText !== this.lastDistText) {
       this.distEl.textContent = distText;
       this.lastDistText = distText;
@@ -746,17 +746,17 @@ export class AlpineHud {
     }
 
     const surfaceStr = t.isAirborne
-      ? 'ПОЛЁТ'
+      ? 'AIRBORNE'
       : t.brakeIntensity > 0.32
-        ? 'ХОККЕЙ-СТОП'
+        ? 'HOCKEY STOP'
         : t.iceFactor > 0.35
-          ? 'ЛЁД'
+          ? 'ICE'
           : t.groomFactor > 0.55
-            ? 'ВЕЛЬВЕТ'
-            : 'ПУХЛЯК';
+            ? 'VELVET'
+            : 'POWDER';
     if (surfaceStr !== this.lastSurfaceText) {
       this.surfaceEl.textContent = surfaceStr;
-      this.surfaceEl.classList.toggle('ice', surfaceStr === 'ЛЁД');
+      this.surfaceEl.classList.toggle('ice', surfaceStr === 'ICE');
       this.lastSurfaceText = surfaceStr;
     }
   }
