@@ -10,7 +10,7 @@ import {
 } from '../shaders/postprocess';
 import { createAlpineSnowMaterial } from '../shaders/snow';
 import { SprintGhostManager } from '../ui/ghost';
-import { AlpineHud, PerfStatsSnapshot } from '../ui/hud';
+import { AlpineHud } from '../ui/hud';
 import { AlpineAtmosphere } from '../world/atmosphere';
 import { AlpineEnvironment } from '../world/environment';
 import { AlpineParticles } from '../world/particles';
@@ -28,9 +28,19 @@ import {
   TrackId,
   WeatherPresetId,
   TimeOfDay,
+  WEATHER,
 } from './types';
 
 const FIXED_DT = 1 / 120;
+const LANGUAGE_KEY = 'alpine-language';
+
+function loadLanguage(): GameSettings['language'] {
+  try {
+    return localStorage.getItem(LANGUAGE_KEY) === 'ru' ? 'ru' : 'en';
+  } catch {
+    return 'en';
+  }
+}
 
 /**
  * Main game coordinator tying together:
@@ -39,7 +49,7 @@ const FIXED_DT = 1 / 120;
  * - WebGL2 HalfFloatType HDR post-processing + delicate wind-blown snow on visor
  * - Fixed-timestep carving/ice/powder physics, landing & hockey-stop body animations, 3D snow chunks
  * - 100% buttonless mobile gesture controls + desktop controls
- * - Auto mobile GPU detection, 3-tier Quality presets, Dynamic Resolution Scaling (DRS), and FPS/DC monitor
+ * - Auto mobile GPU detection, 3-tier Quality presets, Dynamic Resolution Scaling (DRS), and FPS counter
  * Strictly zero per-frame object allocations inside the main render loop.
  */
 export class AlpineSkiGame {
@@ -99,7 +109,7 @@ export class AlpineSkiGame {
     ghostDeltaSec: null,
     bestSprintSec: null,
   };
-  private readonly perfSnap: PerfStatsSnapshot = { fps: 60, drawCalls: 0, resScalePct: 100 };
+  private fps = 60;
 
   // Dynamic Resolution Scaling (DRS) & FPS telemetry counters
   private drsScale = 1.0;
@@ -163,6 +173,8 @@ export class AlpineSkiGame {
       quality: defaultQuality,
       drsEnabled: true,
       showPerfStats: false,
+      headlamp: 1,
+      language: loadLanguage(),
       touchSensitivity: 1.0,
       timeOfDay: TRACK_CONFIGS[this.selectedTrackId].defaultTime,
       weather: 'clear',
@@ -281,11 +293,12 @@ export class AlpineSkiGame {
     // Apply initial quality tier & initialize live scenic menu flyover
     this.applyQuality(this.settings.quality);
     this.atmosphere.setPreset(this.settings.timeOfDay, true);
+    this.atmosphere.weather = this.settings.weather;
     this.particles.setWeather(this.settings.weather);
     this.physics.reset(this.track);
     this.terrain.forceRebuild(this.track, 0);
     this.environment.reset(this.track, 0);
-    this.particles.reset(0, 2, 0);
+    this.particles.reset();
     this.hud.setState('menu', this.selectedTrackId, this.ghost.bestTimeSec);
     this.skiRig.group.visible = false;
 
@@ -366,7 +379,7 @@ export class AlpineSkiGame {
     this.skiRig.reset();
     this.terrain.forceRebuild(this.track, this.physics.z);
     this.environment.reset(this.track, this.physics.z);
-    this.particles.reset(this.physics.x, this.physics.y + 1.6, this.physics.z);
+    this.particles.reset();
     this.ghost.startRun(trackId, cfg.mode === 'sprint');
     this.clearVisorFlakes();
 
@@ -417,15 +430,12 @@ export class AlpineSkiGame {
   }
 
   private cycleWeather(): void {
-    const order: WeatherPresetId[] = ['clear', 'snowfall', 'heavy_snow', 'blizzard'];
-    const next = order[(order.indexOf(this.settings.weather) + 1) % order.length];
-    this.settings.weather = next;
-    this.particles.setWeather(next);
-    this.hud.syncWeatherUI(next);
+    this.setWeather(WEATHER[(WEATHER.indexOf(this.settings.weather) + 1) % WEATHER.length]);
   }
 
   private setWeather(weather: WeatherPresetId): void {
     this.settings.weather = weather;
+    this.atmosphere.weather = weather;
     this.particles.setWeather(weather);
     this.hud.syncWeatherUI(weather);
   }
@@ -438,7 +448,13 @@ export class AlpineSkiGame {
 
   private updateSettings(patch: Partial<GameSettings>): void {
     Object.assign(this.settings, patch);
-    if (patch.visorSnow !== undefined && patch.visorSnow <= 0) {
+    if (patch.language !== undefined) {
+      try {
+        localStorage.setItem(LANGUAGE_KEY, patch.language);
+      } catch { /* Language still switches for the current session. */ }
+      this.hud.syncLanguage();
+    }
+    if (patch.gogglesEnabled === false || patch.visorSnow === 0) {
       this.goggleFrost = 0;
       this.clearVisorFlakes();
     }
@@ -449,12 +465,10 @@ export class AlpineSkiGame {
       this.input.touchSensitivity = patch.touchSensitivity;
     }
     if (patch.weather !== undefined) {
-      this.particles.setWeather(patch.weather);
-      this.hud.syncWeatherUI(patch.weather);
+      this.setWeather(patch.weather);
     }
     if (patch.timeOfDay !== undefined) {
-      this.atmosphere.setPreset(patch.timeOfDay, false);
-      this.hud.syncTimeUI(patch.timeOfDay);
+      this.setTimeOfDay(patch.timeOfDay);
     }
     if (patch.quality !== undefined) {
       this.applyQuality(patch.quality);
@@ -473,8 +487,9 @@ export class AlpineSkiGame {
       this.highFpsStreak = 0;
     }
     if (patch.showPerfStats !== undefined) {
-      this.hud.updatePerfStats(this.perfSnap, patch.showPerfStats);
+      this.hud.updatePerfStats(this.fps, patch.showPerfStats);
     }
+    this.hud.syncSettings(patch);
   }
 
   private applyQuality(quality: GraphicsQuality): void {
@@ -549,7 +564,7 @@ export class AlpineSkiGame {
     }
   }
 
-  private updateVisorFlakes(dt: number, speedKmh: number): void {
+  private updateVisorFlakes(dt: number, speedKmh: number, buildup: number): void {
     if (!this.settings.gogglesEnabled || this.settings.visorSnow <= 0 || this.state !== 'playing') {
       for (let i = 0; i < VISOR_FLAKE_COUNT; i++) {
         this.visorFlakes[i].w = 0;
@@ -573,7 +588,7 @@ export class AlpineSkiGame {
       (1.0 - this.physics.groomFactor) * this.physics.carveIntensity * 1.15 +
       weatherDrip
     );
-    this.flakeSpawnAccum += splashDrive * dt;
+    this.flakeSpawnAccum += splashDrive * dt * buildup;
     const spawnThreshold = 1.55 - snowAmount * 0.40;
     if (this.flakeSpawnAccum >= spawnThreshold) {
       this.flakeSpawnAccum -= spawnThreshold;
@@ -605,21 +620,18 @@ export class AlpineSkiGame {
       const fadeIn = Math.min(1, t * 8.0);
       const fadeOut = Math.pow(1.0 - t, 1.35);
       f.z = this.flakeRadius[i] * (0.92 + 0.15 * (1.0 - t));
-      f.w = fadeIn * fadeOut * 0.76;
+      f.w = fadeIn * fadeOut * 0.76 * buildup;
     }
   }
 
-  private updatePerfAndDrs(dt: number, drawCalls: number): void {
-    // 1. Live FPS / Draw Calls monitor (updated 4x per second)
+  private updatePerfAndDrs(dt: number): void {
+    // 1. Live FPS counter (updated 4x per second)
     this.fpsFrameCount++;
     this.fpsAccumSec += dt;
     if (this.fpsAccumSec >= 0.25) {
-      const fps = Math.round(this.fpsFrameCount / this.fpsAccumSec);
-      this.perfSnap.fps = fps;
-      this.perfSnap.drawCalls = drawCalls;
-      this.perfSnap.resScalePct = Math.round(this.drsScale * 100);
+      this.fps = Math.round(this.fpsFrameCount / this.fpsAccumSec);
       if (this.settings.showPerfStats) {
-        this.hud.updatePerfStats(this.perfSnap, true);
+        this.hud.updatePerfStats(this.fps, true);
       }
       this.fpsFrameCount = 0;
       this.fpsAccumSec = 0;
@@ -678,6 +690,11 @@ export class AlpineSkiGame {
     }
   }
 
+  private get headlampIntensity(): number {
+    const scale = this.track.config.hasStreetLamps ? 0.58 : 1;
+    return this.atmosphere.currentNightFactor * this.settings.headlamp * scale;
+  }
+
   private frame(now: number): void {
     this.rafId = requestAnimationFrame((t) => this.frame(t));
 
@@ -696,9 +713,10 @@ export class AlpineSkiGame {
         this.elapsedTotal,
         this.physics,
         this.settings,
-        this.atmosphere.currentNightFactor
+        this.headlampIntensity
       );
       this.atmosphere.update(dt, this.elapsedTotal, this.helmetCam, this.track);
+      this.particles.updateAir(dt);
       this.sound.updateContinuous(this.physics, false);
     } else {
       this.physics.step(dt, this.input, this.track, this.environment.activeObstacles);
@@ -707,17 +725,10 @@ export class AlpineSkiGame {
         this.elapsedTotal,
         this.physics,
         this.settings,
-        this.atmosphere.currentNightFactor
+        this.headlampIntensity
       );
       this.atmosphere.update(dt, this.elapsedTotal, this.helmetCam, this.track);
-      this.particles.update(
-        dt,
-        this.elapsedTotal,
-        this.physics,
-        this.helmetCam.camera.position.x,
-        this.helmetCam.camera.position.y,
-        this.helmetCam.camera.position.z
-      );
+      this.particles.update(dt, this.physics);
       this.sound.updateContinuous(this.physics, false);
     }
 
@@ -738,7 +749,7 @@ export class AlpineSkiGame {
 
     this.environment.treeShadows.update();
     this.postProcessor.render(this.scene, this.helmetCam.camera, this.postState);
-    this.updatePerfAndDrs(frameDt, this.postProcessor.lastDrawCalls);
+    this.updatePerfAndDrs(frameDt);
   }
 
   private updateMenuFlyover(dt: number): void {
@@ -762,14 +773,12 @@ export class AlpineSkiGame {
     this.helmetCam.camera.position.set(camX, camY, this.menuFlyZ);
     this.helmetCam.camera.lookAt(lookX, lookY, lookZ);
 
-    const nightAmt = this.atmosphere.currentNightFactor;
-    const headlampScale = this.track.config.hasStreetLamps ? 0.55 : 1.0;
     this.helmetCam.headlampPos.set(camX, camY + 0.2, this.menuFlyZ);
     this.helmetCam.headlampDir
       .set(lookX - camX, lookY - camY - 1.2, lookZ - this.menuFlyZ)
       .normalize();
-    this.helmetCam.headlampIntensity = nightAmt * headlampScale;
-    this.helmetCam.headlamp.intensity = nightAmt * 3.0 * headlampScale;
+    this.helmetCam.headlampIntensity = this.headlampIntensity;
+    this.helmetCam.headlamp.intensity = this.headlampIntensity * 3.2;
     this.helmetCam.headlamp.position.copy(this.helmetCam.headlampPos);
     this.helmetCam.headlampTarget.position
       .copy(this.helmetCam.headlampPos)
@@ -778,7 +787,7 @@ export class AlpineSkiGame {
     this.helmetCam.lightConeGroup.visible = false;
 
     this.atmosphere.update(dt, this.elapsedTotal, this.helmetCam, this.track);
-    this.particles.update(dt, this.elapsedTotal, this.physics, camX, camY, this.menuFlyZ);
+    this.particles.updateAir(dt);
     this.sound.updateContinuous(this.physics, false);
   }
 
@@ -840,7 +849,7 @@ export class AlpineSkiGame {
         landedImpactMax,
         this.physics.groomFactor
       );
-      if (this.settings.visorSnow > 0) {
+      if (this.settings.gogglesEnabled && this.settings.visorSnow > 0) {
         this.spawnVisorFlakes(landedImpactMax > 0.55 ? 2 : 1, true);
       }
       this.sound.playLanding(landedImpactMax);
@@ -863,24 +872,22 @@ export class AlpineSkiGame {
           : this.settings.weather === 'blizzard'
             ? 0.18
             : 0.02;
-    const frostFloor = this.settings.visorSnow > 0 ? this.settings.visorSnow * frostFactor : 0;
-    if (this.settings.visorSnow <= 0) {
+    // Run time excludes pause and flyover. Preserve the original steady-state caps.
+    const buildup = 0.1 + 0.9 * Math.min(this.runElapsed / 22, 1);
+    const frostFloor = this.settings.visorSnow * frostFactor * buildup;
+    if (!this.settings.gogglesEnabled || this.settings.visorSnow <= 0) {
       this.goggleFrost = 0;
     } else if (this.physics.goggleSplashRate > 0.16) {
       this.goggleFrost = clamp(
-        this.goggleFrost + this.physics.goggleSplashRate * dt * 0.45,
+        this.goggleFrost + this.physics.goggleSplashRate * dt * 0.45 * buildup,
         frostFloor,
-        0.78
+        0.78 * buildup
       );
     } else {
       const meltRate = 0.22 + clamp((this.physics.speedKmh - 45) / 100, 0, 0.35);
       this.goggleFrost = Math.max(frostFloor, this.goggleFrost - dt * meltRate);
     }
-    this.updateVisorFlakes(dt, this.physics.speedKmh);
-
-    // On Floodlit Night Piste, keep skier headlamp softer so warm floodlight pools lead visually
-    const effectiveNightHeadlamp =
-      this.atmosphere.currentNightFactor * (this.track.config.hasStreetLamps ? 0.58 : 1.0);
+    this.updateVisorFlakes(dt, this.physics.speedKmh, buildup);
 
     // Update sliding terrain, instanced LOD forest/props, helmet camera, hero skis/gloves, atmosphere, particles, audio
     this.terrain.update(this.track, this.physics.z);
@@ -889,7 +896,7 @@ export class AlpineSkiGame {
       this.elapsedTotal,
       this.physics,
       this.settings,
-      effectiveNightHeadlamp
+      this.headlampIntensity
     );
     this.skiRig.update(dt, this.physics);
     this.environment.update(
@@ -899,14 +906,7 @@ export class AlpineSkiGame {
       this.helmetCam.camera.position.z
     );
     this.atmosphere.update(dt, this.elapsedTotal, this.helmetCam, this.track);
-    this.particles.update(
-      dt,
-      this.elapsedTotal,
-      this.physics,
-      this.helmetCam.camera.position.x,
-      this.helmetCam.camera.position.y,
-      this.helmetCam.camera.position.z
-    );
+    this.particles.update(dt, this.physics);
     this.sound.updateContinuous(this.physics, true);
 
     // Per-track Sprint 2.5km Ghost recording & playback
@@ -990,6 +990,7 @@ export class AlpineSkiGame {
     window.removeEventListener('resize', this.boundResize);
     document.removeEventListener('visibilitychange', this.boundVisibility);
     this.input.dispose(this.canvas);
+    this.hud.dispose();
     this.terrain.dispose();
     this.environment.dispose();
     this.particles.dispose();

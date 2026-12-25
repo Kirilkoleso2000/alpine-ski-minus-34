@@ -14,7 +14,7 @@ import {
   createStreetLampConeMaterial,
 } from '../shaders/foliage';
 import { AtmosphereUniforms } from './atmosphere';
-import { AlpineTrack, LAMP_SPACING_M } from './track';
+import { AlpineTrack, kickerProfile, LAMP_SPACING_M } from './track';
 
 const ENV_CHUNK_LEN = 48;
 const CHUNKS_BEHIND = 1;
@@ -352,32 +352,32 @@ function buildAlpineRockGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Wooden alpine ski-jump kicker built from individual sculpted plank steps, weathered
- * red/white takeoff markings, orange safety rails, and timber cross-braced side structure.
+ * Wooden kicker with continuous deck camber, a painted lip and timber side bracing.
  */
 function buildKickerGeometry(): THREE.BufferGeometry {
   const parts: ColoredPart[] = [];
   const segsZ = 22;
+  function deckPiece(width: number, thickness: number, x: number, top: number, u0: number, u1: number): THREE.BufferGeometry {
+    const geo = new THREE.BoxGeometry(width, thickness, u1 - u0);
+    geo.translate(x, top - thickness / 2, 0.5 - (u0 + u1) / 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      pos.setY(i, pos.getY(i) + kickerProfile(0.5 - pos.getZ(i)));
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
 
   // 1. Individual wooden transverse planks following the ramp curve
   for (let i = 0; i < segsZ; i++) {
     const u0 = i / segsZ;
     const u1 = (i + 1) / segsZ;
     const uMid = (u0 + u1) * 0.5;
-    const zMid = 0.5 - uMid;
-    const y0 = u0 * u0 * (1.15 - 0.15 * u0);
-    const y1 = u1 * u1 * (1.15 - 0.15 * u1);
-    const yMid = (y0 + y1) * 0.5;
-    const slopeAngle = Math.atan2(y1 - y0, u1 - u0);
-    const plankLen = Math.hypot(u1 - u0, y1 - y0) * 0.93;
-
-    const plank = new THREE.BoxGeometry(0.94, 0.048, plankLen);
-    plank.rotateX(slopeAngle);
-    plank.translate(0, yMid - 0.02, zMid);
+    const plank = deckPiece(0.85, 0.06, 0, 0, u0 + 0.001, i === segsZ - 1 ? 1 : u1 - 0.001);
 
     // Worn alpine red takeoff zone + weathered white stripe + natural spruce timber
-    const isLipRed = uMid > 0.78;
-    const isWhiteBar = uMid > 0.58 && uMid <= 0.78 && i % 2 === 0;
+    const isWhiteBar = i === segsZ - 1 || i === segsZ - 5;
+    const isLipRed = uMid > 0.78 && !isWhiteBar;
     const wear = 0.88 + 0.18 * Math.sin(i * 4.3);
     parts.push({
       geo: plank,
@@ -393,36 +393,35 @@ function buildKickerGeometry(): THREE.BufferGeometry {
     for (let i = 0; i < segsZ; i++) {
       const u0 = i / segsZ;
       const u1 = (i + 1) / segsZ;
-      const uMid = (u0 + u1) * 0.5;
-      const yMid = uMid * uMid * (1.15 - 0.15 * uMid);
-      const zMid = 0.5 - uMid;
-      const slopeAngle = Math.atan2(
-        u1 * u1 * (1.15 - 0.15 * u1) - u0 * u0 * (1.15 - 0.15 * u0),
-        u1 - u0
-      );
-
-      // Raised red-orange guide curb along deck edge
-      const curb = new THREE.BoxGeometry(0.055, 0.095, 1.02 / segsZ);
-      curb.rotateX(slopeAngle);
-      curb.translate(side * 0.49, yMid + 0.03, zMid);
-      parts.push({ geo: curb, r: 0.92, g: 0.24, b: 0.09 });
+      const curb = deckPiece(0.042, 0.105, side * 0.447, 0.033, u0, u1);
+      parts.push({ geo: curb, r: 0.88, g: 0.22, b: 0.08 });
     }
 
     // Timber vertical support posts & side stringer planks
     const postUs = [0.35, 0.65, 0.94];
     for (let p = 0; p < postUs.length; p++) {
       const u = postUs[p];
-      const yTop = u * u * (1.15 - 0.15 * u);
+      const yTop = kickerProfile(u);
       const h = yTop + 0.55;
       const post = new THREE.BoxGeometry(0.07, h, 0.06);
       post.translate(side * 0.47, yTop - h * 0.5, 0.5 - u);
       parts.push({ geo: post, r: 0.24, g: 0.16, b: 0.10 });
     }
+    for (let i = 1; i < postUs.length; i++) {
+      const u0 = postUs[i - 1];
+      const u1 = postUs[i];
+      const y0 = -0.12;
+      const y1 = kickerProfile(u1) - 0.1;
+      const brace = new THREE.BoxGeometry(0.037, 0.09, Math.hypot(u1 - u0, y1 - y0));
+      brace.rotateX(Math.atan2(y1 - y0, u1 - u0));
+      brace.translate(side * 0.45, (y0 + y1) / 2, 0.5 - (u0 + u1) / 2);
+      parts.push({ geo: brace, r: 0.32, g: 0.22, b: 0.15 });
+    }
   }
 
   // 3. Front vertical lip fascia board
-  const lipFace = new THREE.BoxGeometry(0.98, 1.22, 0.05);
-  lipFace.translate(0, 0.18, -0.49);
+  const lipFace = new THREE.BoxGeometry(0.91, 1.38, 0.018);
+  lipFace.translate(0, 0.24, -0.49);
   parts.push({ geo: lipFace, r: 0.22, g: 0.15, b: 0.10 });
 
   return mergeColoredParts(parts);
@@ -1008,12 +1007,16 @@ export class AlpineEnvironment {
 
       const ky = track.getBaseHeight(k.x, k.z);
       track.getBaseNormal(k.x, k.z, this.tmpNormal);
-      this.tmpQuat.setFromUnitVectors(this.tmpUp, this.tmpNormal);
-
-      this.dummy.position.set(k.x, ky - 0.04, k.z);
-      this.dummy.quaternion.copy(this.tmpQuat);
-      this.dummy.scale.set(k.width, k.height, k.length);
-      this.dummy.updateMatrix();
+      const half = k.length / 2;
+      const startY = track.getBaseHeight(k.x, k.z + half);
+      const lipY = track.getBaseHeight(k.x, k.z - half);
+      // Shear the deck onto the slope while keeping the collision footprint in XZ.
+      this.dummy.matrix.set(
+        k.width, 0, 0, k.x,
+        -this.tmpNormal.x / this.tmpNormal.y * k.width, k.height, startY - lipY, (startY + lipY) * 0.5,
+        0, 0, k.length, k.z,
+        0, 0, 0, 1
+      );
       this.kickerMesh.setMatrixAt(kickerCount++, this.dummy.matrix);
 
       if (aoCount < MAX_AO) {

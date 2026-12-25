@@ -1,15 +1,9 @@
 import {
-  GameMode,
-  GameSettings,
-  GameState,
-  GraphicsQuality,
-  RunTelemetry,
-  TrackId,
-  WeatherPresetId,
-  TimeOfDay,
+  GameMode, GameSettings, GameState, GraphicsQuality, Language, RunTelemetry, TIMES, TimeOfDay,
+  TrackId, WEATHER, WeatherPresetId,
 } from '../core/types';
-import { WEATHER_PRESETS } from '../world/atmosphere';
 import { TRACK_CONFIGS, TRACK_ORDER } from '../world/tracks';
+import { QUALITY_LABELS, TEXT, TIME_LABELS, TRACKS, TextKey, WEATHER_LABELS } from './strings';
 
 export interface HudCallbacks {
   onStartRun: (trackId: TrackId) => void;
@@ -24,763 +18,517 @@ export interface HudCallbacks {
   onSettingsChange: (patch: Partial<GameSettings>) => void;
 }
 
-export interface PerfStatsSnapshot {
-  fps: number;
-  drawCalls: number;
-  resScalePct: number;
+interface ResultData {
+  crashed: boolean;
+  newRecord: boolean;
+  mode: GameMode;
+  telemetry: RunTelemetry;
 }
+
+const QUALITY = ['performance', 'high', 'ultra'] as const;
+const SLIDERS = [
+  { key: 'headlamp', id: 'headlamp', label: 'lamp', min: 0, max: 200, step: 5 },
+  { key: 'visorSnow', id: 'visor-snow', label: 'visor', min: 0, max: 200, step: 1 },
+  { key: 'volume', id: 'vol', label: 'volume', min: 0, max: 100, step: 1 },
+  { key: 'focalMm', id: 'focal', label: 'focal', min: 15, max: 20, step: 0.5 },
+  { key: 'distortion', id: 'dist', label: 'distortion', min: 0, max: 100, step: 1 },
+  { key: 'bloom', id: 'bloom', label: 'bloom', min: 0, max: 100, step: 1 },
+  { key: 'filmGrain', id: 'grain', label: 'grain', min: 0, max: 100, step: 1 },
+  { key: 'touchSensitivity', id: 'sens', label: 'sensitivity', min: 60, max: 160, step: 5 },
+] as const;
+const TOGGLES = [
+  { key: 'gogglesEnabled', id: 'goggles', label: 'goggles' },
+  { key: 'drsEnabled', id: 'drs', label: 'drs' },
+  { key: 'showPerfStats', id: 'perf', label: 'fps' },
+] as const;
 
 function formatTime(sec: number): string {
-  const safe = Math.max(0, sec);
-  const mins = Math.floor(safe / 60);
-  const rem = safe - mins * 60;
-  const whole = Math.floor(rem);
-  const hundredths = Math.floor((rem - whole) * 100);
-  const mStr = mins < 10 ? `0${mins}` : `${mins}`;
-  const sStr = whole < 10 ? `0${whole}` : `${whole}`;
-  const hStr = hundredths < 10 ? `0${hundredths}` : `${hundredths}`;
-  return `${mStr}:${sStr}.${hStr}`;
+  const hundredths = Math.floor(Math.max(0, sec) * 100);
+  const mm = String(Math.floor(hundredths / 6000)).padStart(2, '0');
+  const ss = String(Math.floor(hundredths / 100) % 60).padStart(2, '0');
+  return `${mm}:${ss}.${String(hundredths % 100).padStart(2, '0')}`;
 }
 
-/**
- * Minimalist alpine race telemetry HUD + 4-track Start menu + Pause/Optics/Quality overlay
- * + buttonless mobile HUD (corner pause icon only + 3s first-run gesture hint) + FPS/DrawCall monitor.
- */
+function pressed(active: boolean): string {
+  return `aria-pressed="${active}"`;
+}
+
+function setShown(el: HTMLElement, shown: boolean): void {
+  el.classList.toggle('hidden', !shown);
+  el.hidden = !shown;
+}
+
 export class AlpineHud {
-  private readonly root: HTMLElement;
-  private readonly callbacks: HudCallbacks;
-  private readonly isTouch: boolean;
+  private state: GameState = 'menu';
+  private bestTime: number | null = null;
+  private result?: ResultData;
+  private fps = 60;
+  private alertTimeout = 0;
+  private gestureTimeout = 0;
+  private gestureHintShownOnce = false;
 
-  // Cached HUD DOM references
-  private hudLayer!: HTMLElement;
-  private trackTagEl!: HTMLElement;
-  private timerEl!: HTMLElement;
-  private splitEl!: HTMLElement;
-  private distEl!: HTMLElement;
-  private progressFillEl!: HTMLElement;
-  private progressTrackEl!: HTMLElement;
-  private speedEl!: HTMLElement;
-  private surfaceEl!: HTMLElement;
-  private weatherChipLabelEl!: HTMLElement;
-  private perfEl!: HTMLElement;
-  private alertEl!: HTMLElement;
-  private alertTitleEl!: HTMLElement;
-  private alertComboEl!: HTMLElement;
-  private gestureHintEl!: HTMLElement;
-
-  // Overlays
+  private layer!: HTMLElement;
   private menuOverlay!: HTMLElement;
   private pauseOverlay!: HTMLElement;
   private resultOverlay!: HTMLElement;
-  private resultHeadingEl!: HTMLElement;
-  private resultSubEl!: HTMLElement;
-  private resultStatsEl!: HTMLElement;
-
-  // Live settings readouts
-  private focalValEl!: HTMLElement;
-  private distValEl!: HTMLElement;
-  private bloomValEl!: HTMLElement;
-  private grainValEl!: HTMLElement;
-  private visorSnowValEl!: HTMLElement;
-  private volValEl!: HTMLElement;
-  private sensValEl!: HTMLElement;
-  private gogglesToggleEl!: HTMLElement;
-  private drsToggleEl!: HTMLElement;
-  private perfToggleEl!: HTMLElement;
-
-  private alertHideTimeout: number | null = null;
-  private gestureHintTimeout: number | null = null;
-  private gestureHintShownOnce = false;
-  private selectedTrackId: TrackId;
-  private lastSpeedText = '';
-  private lastDistText = '';
-  private lastSurfaceText = '';
+  private trackTag!: HTMLElement;
+  private trackDescription!: HTMLElement;
+  private trackBest!: HTMLElement;
+  private timer!: HTMLElement;
+  private split!: HTMLElement;
+  private distance!: HTMLElement;
+  private progressTrack!: HTMLElement;
+  private progressFill!: HTMLElement;
+  private speed!: HTMLElement;
+  private surface!: HTMLElement;
+  private fpsEl!: HTMLElement;
+  private weatherChip!: HTMLElement;
+  private alert!: HTMLElement;
+  private alertCombo!: HTMLElement;
+  private gestureHint!: HTMLElement;
+  private lastTimer = '';
+  private lastSpeed = -1;
+  private lastDistance = -1;
+  private lastSurface: TextKey | '' = '';
 
   constructor(
-    root: HTMLElement,
-    settings: GameSettings,
-    initialTrack: TrackId,
-    isTouch: boolean,
-    trackBestTimes: Record<TrackId, number | null>,
-    callbacks: HudCallbacks
+    private readonly root: HTMLElement,
+    private readonly settings: GameSettings,
+    private selectedTrack: TrackId,
+    private readonly isTouch: boolean,
+    private trackBestTimes: Record<TrackId, number | null>,
+    private readonly callbacks: HudCallbacks,
   ) {
-    this.root = root;
-    this.isTouch = isTouch;
-    this.selectedTrackId = initialTrack;
-    this.callbacks = callbacks;
-    if (isTouch) {
-      this.root.classList.add('touch-mode');
-    }
-    this.buildDom(settings, initialTrack, trackBestTimes);
+    this.root.classList.toggle('touch-mode', isTouch);
+    this.render();
+    this.root.addEventListener('click', this.onClick);
+    this.root.addEventListener('input', this.onInput);
   }
 
-  private buildTrackCardsHtml(
-    selectedTrack: TrackId,
-    trackBestTimes: Record<TrackId, number | null>
-  ): string {
-    return TRACK_ORDER.map((id) => {
-      const cfg = TRACK_CONFIGS[id];
-      const pb = trackBestTimes[id];
-      const pbHtml =
-        cfg.mode === 'sprint'
-          ? pb !== null
-            ? `<span class="track-pb tabular" data-pb="${id}">PB ${formatTime(pb)} · GHOST</span>`
-            : `<span class="track-pb muted" data-pb="${id}">NO RECORD</span>`
-          : `<span class="track-pb muted" data-pb="${id}">BIOME SHIFT</span>`;
-      return `
-        <button type="button" class="track-card ${id === selectedTrack ? 'active' : ''}" data-track="${id}">
-          <div class="track-card-top">
-            <span class="track-name">${cfg.name}</span>
-            <span class="track-badge tabular">${cfg.badge} · ${cfg.difficulty}/5</span>
-          </div>
-          <div class="track-sub">${cfg.subtitle}</div>
-          <div class="track-card-foot">${pbHtml}</div>
-        </button>
-      `;
-    }).join('');
+  private get lang(): Language { return this.settings.language; }
+  private get t(): typeof TEXT.en { return TEXT[this.lang]; }
+
+  private el<E extends HTMLElement = HTMLElement>(id: string): E {
+    return this.root.querySelector<E>(`#${id}`)!;
   }
 
-  private buildPauseTrackButtonsHtml(selectedTrack: TrackId): string {
-    const shortLabels: Record<TrackId, string> = {
-      alpenglow_ridge: 'Alpenglow',
-      night_piste: 'Night · Floodlights',
-      north_timber: 'Forest −34°',
-      backcountry_endless: 'Freeride ∞',
-    };
-    return TRACK_ORDER.map(
-      (id) =>
-        `<button type="button" class="seg-btn ${id === selectedTrack ? 'active' : ''}" data-pause-track="${id}">${shortLabels[id]}</button>`
-    ).join('');
+  private languageButtons(scope: string): string {
+    return `<div class="language-switch" role="group" aria-label="${this.t.language}">
+      <button type="button" id="${scope}-lang-en" data-language="en" lang="en" aria-label="English" ${pressed(this.lang === 'en')}>EN</button>
+      <button type="button" id="${scope}-lang-ru" data-language="ru" lang="ru" aria-label="Русский" ${pressed(this.lang === 'ru')}>RU</button>
+    </div>`;
   }
 
-  private buildDom(
-    settings: GameSettings,
-    initialTrack: TrackId,
-    trackBestTimes: Record<TrackId, number | null>
-  ): void {
-    const trackCfg = TRACK_CONFIGS[initialTrack];
+  private segments<T extends string>(name: string, legend: string, keys: readonly T[], labels: Record<T, string>, selected: T): string {
+    return `<div class="seg-group">
+      <div class="seg-label" aria-hidden="true">${legend}</div>
+      <div class="seg-row" data-group="${name}" role="group" aria-label="${legend}">
+        ${keys.map((key) => `<button type="button" class="seg-btn" data-${name}="${key}" ${pressed(key === selected)}>${labels[key]}</button>`).join('')}
+      </div>
+    </div>`;
+  }
+
+  private conditions(): string {
+    return `<div class="conditions">
+      ${this.segments('time', this.t.light, TIMES, TIME_LABELS[this.lang], this.settings.timeOfDay)}
+      ${this.segments('weather', this.t.weather, WEATHER, WEATHER_LABELS[this.lang], this.settings.weather)}
+    </div>`;
+  }
+
+  private trackCards(): string {
+    return `<div class="track-list" role="group" aria-label="${this.t.tracks}">${TRACK_ORDER.map((id, i) => {
+      const track = TRACKS[this.lang][id];
+      return `<button type="button" class="track-card" data-track="${id}" ${pressed(id === this.selectedTrack)}>
+        <span class="track-index tabular" aria-hidden="true">0${i + 1}</span>
+        <span class="track-name">${track.name}</span>
+        <span class="track-badge">${track.badge} · ${TRACK_CONFIGS[id].difficulty}/5</span>
+      </button>`;
+    }).join('')}</div>`;
+  }
+
+  private settingsPanel(scope: 'menu' | 'pause'): string {
+    const sliders = SLIDERS.filter(({ key }) => this.isTouch || key !== 'touchSensitivity').map((slider) => {
+      const id = `${scope === 'menu' ? 'menu-' : ''}slider-${slider.id}`;
+      const value = slider.key === 'focalMm' ? this.settings[slider.key] : Math.round(this.settings[slider.key] * 100);
+      return `<div class="setting-row ${slider.key === 'headlamp' ? 'setting-headlamp' : ''}">
+        <div class="setting-head">
+          <label for="${id}">${this.t[slider.label]}</label>
+          <output class="setting-val tabular" data-value="${slider.key}">${this.sliderText(slider.key, value)}</output>
+        </div>
+        <input id="${id}" type="range" min="${slider.min}" max="${slider.max}" step="${slider.step}" value="${value}" data-slider="${slider.key}"${slider.key === 'headlamp' ? ` aria-describedby="${scope}-lamp-hint"` : ''}>
+        ${slider.key === 'headlamp' ? `<small class="setting-hint" id="${scope}-lamp-hint">${this.t.lampHint}</small>` : ''}
+      </div>`;
+    });
+    return `<div class="settings-content">
+      ${this.segments('quality', this.t.quality, QUALITY, QUALITY_LABELS[this.lang], this.settings.quality)}
+      <div class="optics-grid">${sliders.join('')}</div>
+      <div class="toggles-stack">${TOGGLES.map(({ id, key, label }) => `<button type="button" class="toggle-row" id="${scope === 'menu' ? 'menu-' : ''}row-${id}" role="switch" aria-checked="${this.settings[key]}" data-toggle="${key}">
+        <span>${this.t[label]}</span><span class="toggle-switch" aria-hidden="true"></span>
+      </button>`).join('')}</div>
+    </div>`;
+  }
+
+  private sliderText(key: typeof SLIDERS[number]['key'], value: number): string {
+    if (key !== 'focalMm') return `${value}%`;
+    const decimal = value.toFixed(1);
+    return `${this.lang === 'ru' ? decimal.replace('.', ',') : decimal} ${this.t.mm}`;
+  }
+
+  private controls(): string {
+    const t = this.t;
+    return this.isTouch
+      ? `<span><kbd>↔</kbd> ${t.swipe}</span><span><kbd>↑</kbd> ${t.hold}</span><span><kbd>↓</kbd> ${t.stop}</span>`
+      : `<span><kbd>A</kbd><kbd>D</kbd> ${t.carve}</span><span><kbd>W</kbd> ${t.tuck}</span><span><kbd>S</kbd> ${t.stop}</span><span><kbd>Space</kbd> ${t.jump}</span><span><kbd>R</kbd> ${t.restart}</span>`;
+  }
+
+  private render(): void {
+    const t = this.t;
+    const shortNames = Object.fromEntries(TRACK_ORDER.map((id) => [id, TRACKS[this.lang][id].short])) as Record<TrackId, string>;
+    document.documentElement.lang = this.lang;
     this.root.innerHTML = `
-      <div class="hud-layer hidden" id="hud-layer">
+      <div class="hud-layer" id="hud-layer">
         <div class="hud-top">
           <div class="hud-timing">
-            <div class="hud-track-tag" id="hud-track-tag">${trackCfg.name}</div>
+            <div class="hud-track-tag" id="hud-track-tag"></div>
             <div class="hud-timer-row">
               <div class="hud-timer tabular" id="hud-timer">00:00.00</div>
-              <div class="hud-split tabular" id="hud-split" style="display:none"></div>
+              <div class="hud-split tabular" id="hud-split" hidden></div>
             </div>
-            <div class="hud-dist-row tabular">
-              <span id="hud-dist">0 / 2500 m</span>
-            </div>
-            <div class="hud-progress-track" id="hud-progress-track">
-              <div class="hud-progress-fill" id="hud-progress-fill"></div>
-            </div>
+            <div class="hud-dist-row tabular" id="hud-dist"></div>
+            <div class="hud-progress-track" id="hud-progress-track"><div class="hud-progress-fill" id="hud-progress-fill"></div></div>
           </div>
-
-          <div class="hud-perf tabular ${settings.showPerfStats ? '' : 'hidden'}" id="hud-perf">
-            60 FPS · 0 DC · 100%
-          </div>
-
+          <div class="hud-perf tabular" id="hud-perf"></div>
           <div class="hud-controls-top ui-interactive">
-            <button class="hud-chip-btn hud-desktop-only" id="btn-hud-weather" type="button">
-              <span id="hud-weather-label">${settings.weather === 'clear' ? 'CLEAR' : WEATHER_PRESETS[settings.weather]?.label ?? settings.weather.toUpperCase()}</span>
-              <span class="hud-chip-key">L</span>
+            <button class="hud-chip-btn hud-desktop-only" id="btn-hud-weather" type="button" data-action="weather">
+              <span id="hud-weather-label"></span><span class="hud-chip-key">L</span>
             </button>
-            <button class="hud-chip-btn hud-desktop-only" id="btn-hud-pause-desktop" type="button">
-              PAUSE<span class="hud-chip-key">ESC</span>
+            <button class="hud-chip-btn hud-desktop-only" id="btn-hud-pause-desktop" type="button" data-action="pause">
+              ${t.pauseButton}<span class="hud-chip-key">Esc</span>
             </button>
-            <button class="hud-pause-icon hud-mobile-only" id="btn-hud-pause-mobile" type="button" aria-label="Pause">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <rect x="3" y="2.5" width="3.4" height="11" rx="0.8"/>
-                <rect x="9.6" y="2.5" width="3.4" height="11" rx="0.8"/>
-              </svg>
+            <button class="hud-pause-icon hud-mobile-only" id="btn-hud-pause-mobile" type="button" data-action="pause" aria-label="${t.pauseButton}">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="3.5" height="10" rx="1"/><rect x="9.5" y="3" width="3.5" height="10" rx="1"/></svg>
             </button>
           </div>
         </div>
-
         <div class="hud-alert" id="hud-alert">
-          <span class="hud-alert-title" id="hud-alert-title">NEAR MISS</span>
-          <span class="hud-alert-combo tabular" id="hud-alert-combo">×2</span>
+          <span class="hud-alert-title">${t.boost}</span><span class="hud-alert-combo tabular" id="hud-alert-combo"></span>
         </div>
-
-        <!-- 3-SECOND FIRST-RUN BUTTONLESS MOBILE GESTURE HINT -->
         <div class="gesture-hint hidden" id="touch-gesture-hint">
-          <div class="gesture-hint-row"><span>← · →</span> Swipe: carving</div>
-          <div class="gesture-hint-row"><span>↑ Hold</span> Tuck · <span>↓</span> Hockey stop</div>
-          <div class="gesture-hint-row"><span>↑ Flick</span> or 2nd finger: jump</div>
+          <div class="gesture-hint-row"><span>↔</span> ${t.swipe}</div>
+          <div class="gesture-hint-row"><span>↑</span> ${t.hold} · <span>↓</span> ${t.stop}</div>
+          <div class="gesture-hint-row">${t.flick}</div>
         </div>
-
         <div class="hud-bottom">
           <div class="hud-speed-block">
-            <div class="hud-speed-row">
-              <div class="hud-speed-val tabular" id="hud-speed">0</div>
-              <div class="hud-speed-unit">KM/H</div>
-            </div>
-            <div class="hud-surface-tag" id="hud-surface">VELVET</div>
+            <div class="hud-speed-row"><div class="hud-speed-val tabular" id="hud-speed">0</div><div class="hud-speed-unit">${t.kmh}</div></div>
+            <div class="hud-surface-tag" id="hud-surface">${t.velvet}</div>
           </div>
-
-          <div class="hud-hints hud-desktop-only">
-            <span>A/D Carve</span>
-            <span>W Tuck</span>
-            <span>S Stop</span>
-            <span>Space Jump</span>
-            <span>R Restart</span>
-          </div>
+          <div class="hud-hints hud-desktop-only">${this.controls()}</div>
         </div>
       </div>
 
-      <!-- START MENU OVERLAY (4 TRACKS) -->
       <div class="overlay-backdrop" id="overlay-menu">
-        <div class="panel panel-menu ui-interactive">
-          <div class="title-block">
-            <h1>ALPINE SKI // −34°</h1>
-            <p class="title-sub">
-              First-person downhill speed run through GoPro optics. Pick a track and drop in.
-            </p>
+        <section class="panel panel-menu ui-interactive" aria-labelledby="menu-heading">
+          <header class="panel-header">
+            <svg class="piste-mark" width="34" height="25" viewBox="0 0 34 25" fill="none" aria-hidden="true">
+              <path d="M1 22 12 3l8 14 4-7 8 12H1Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+              <path d="m8.5 9 3.5 2.5L15.5 9" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+            </svg>
+            ${this.languageButtons('menu')}
+            <h1 id="menu-heading">Alpine Ski <span>−34°</span></h1>
+          </header>
+          <div class="panel-scroll">
+            <div class="seg-label" aria-hidden="true">${t.tracks}</div>
+            ${this.trackCards()}
+            <div class="track-preview"><p id="track-description"></p><span class="track-pb tabular" id="track-pb"></span></div>
+            ${this.conditions()}
+            <details class="settings-disclosure" id="menu-settings">
+              <summary id="menu-settings-toggle">${t.settings}</summary>
+              ${this.settingsPanel('menu')}
+            </details>
           </div>
-
-          <div class="seg-group">
-            <div class="seg-label">Track</div>
-            <div class="track-list" id="menu-track-list">
-              ${this.buildTrackCardsHtml(initialTrack, trackBestTimes)}
-            </div>
-          </div>
-
-          <div class="seg-group">
-            <div class="seg-label">Time of day</div>
-            <div class="seg-row" data-group="time">
-              <button type="button" class="seg-btn ${settings.timeOfDay === 'alpenglow' ? 'active' : ''}" data-time="alpenglow">Sunset</button>
-              <button type="button" class="seg-btn ${settings.timeOfDay === 'frost34' ? 'active' : ''}" data-time="frost34">Frost −34°</button>
-              <button type="button" class="seg-btn ${settings.timeOfDay === 'night' ? 'active' : ''}" data-time="night">Night</button>
-            </div>
-            <div class="seg-label">Snowfall</div>
-            <div class="seg-row" data-group="weather">
-              <button type="button" class="seg-btn ${settings.weather === 'clear' ? 'active' : ''}" data-weather="clear">Clear</button>
-              <button type="button" class="seg-btn ${settings.weather === 'snowfall' ? 'active' : ''}" data-weather="snowfall">Snow</button>
-              <button type="button" class="seg-btn ${settings.weather === 'heavy_snow' ? 'active' : ''}" data-weather="heavy_snow">Heavy</button>
-              <button type="button" class="seg-btn ${settings.weather === 'blizzard' ? 'active' : ''}" data-weather="blizzard">Blizzard</button>
-            </div>
-          </div>
-
-          <button type="button" class="btn-primary" id="btn-start">Start run</button>
-
-          <div class="controls-summary">
-            ${
-              this.isTouch
-                ? 'One-finger gestures: ←→ carve · ↑ hold tuck · ↓ brake · quick ↑ flick or 2nd-finger tap jumps'
-                : 'Desktop: A/D carve · W tuck · S hockey stop · Space jump · R restart · L weather<br/>Phone: one-finger gestures anywhere on screen, no buttons'
-            }
-          </div>
-        </div>
+          <footer class="panel-footer">
+            <button type="button" class="btn-primary start-btn" id="btn-start" data-action="start"><span>${t.start}</span><span aria-hidden="true">↘</span></button>
+            <div class="controls-summary">${this.controls()}</div>
+          </footer>
+        </section>
       </div>
 
-      <!-- PAUSE, OPTICS & PERFORMANCE OVERLAY -->
-      <div class="overlay-backdrop hidden" id="overlay-pause">
-        <div class="panel panel-pause ui-interactive">
-          <div class="title-block">
-            <h1 style="font-size:22px">Pause and optics</h1>
+      <div class="overlay-backdrop" id="overlay-pause">
+        <section class="panel panel-pause ui-interactive" aria-labelledby="pause-heading">
+          <header class="panel-header">
+            <h2 id="pause-heading">${t.pause}</h2>${this.languageButtons('pause')}
+          </header>
+          <div class="panel-scroll">
+            ${this.conditions()}
+            ${this.settingsPanel('pause')}
+            ${this.segments('pause-track', t.changeTrack, TRACK_ORDER, shortNames, this.selectedTrack)}
           </div>
-
-          <div class="seg-group">
-            <div class="seg-label">Track</div>
-            <div class="seg-grid-2" data-group="pause-track">
-              ${this.buildPauseTrackButtonsHtml(initialTrack)}
-            </div>
-          </div>
-
-          <div class="seg-group">
-            <div class="seg-label">Graphics quality</div>
-            <div class="seg-row" data-group="quality">
-              <button type="button" class="seg-btn ${settings.quality === 'ultra' ? 'active' : ''}" data-quality="ultra">Ultra</button>
-              <button type="button" class="seg-btn ${settings.quality === 'high' ? 'active' : ''}" data-quality="high">High</button>
-              <button type="button" class="seg-btn ${settings.quality === 'performance' ? 'active' : ''}" data-quality="performance">Perf</button>
-            </div>
-          </div>
-
-          <div class="optics-grid">
-            <div class="setting-row">
-              <div class="setting-head">
-                <span>Focal length</span>
-                <span class="setting-val" id="val-focal">${settings.focalMm.toFixed(1)} mm</span>
-              </div>
-              <input type="range" id="slider-focal" min="15" max="20" step="0.5" value="${settings.focalMm}" />
-            </div>
-
-            <div class="setting-row">
-              <div class="setting-head">
-                <span>Distortion</span>
-                <span class="setting-val" id="val-dist">${Math.round(settings.distortion * 100)}%</span>
-              </div>
-              <input type="range" id="slider-dist" min="0" max="100" step="1" value="${Math.round(settings.distortion * 100)}" />
-            </div>
-
-            <div class="setting-row">
-              <div class="setting-head">
-                <span>Bloom</span>
-                <span class="setting-val" id="val-bloom">${Math.round(settings.bloom * 100)}%</span>
-              </div>
-              <input type="range" id="slider-bloom" min="0" max="100" step="1" value="${Math.round(settings.bloom * 100)}" />
-            </div>
-
-            <div class="setting-row">
-              <div class="setting-head">
-                <span>Film grain</span>
-                <span class="setting-val" id="val-grain">${Math.round(settings.filmGrain * 100)}%</span>
-              </div>
-              <input type="range" id="slider-grain" min="0" max="100" step="1" value="${Math.round(settings.filmGrain * 100)}" />
-            </div>
-
-            <div class="setting-row">
-              <div class="setting-head">
-                <span>Visor snow</span>
-                <span class="setting-val" id="val-visor-snow">${Math.round(settings.visorSnow * 100)}%</span>
-              </div>
-              <input type="range" id="slider-visor-snow" min="0" max="200" step="1" value="${Math.round(settings.visorSnow * 100)}" aria-label="Visor snow" />
-            </div>
-
-            <div class="setting-row">
-              <div class="setting-head">
-                <span>Volume</span>
-                <span class="setting-val" id="val-vol">${Math.round(settings.volume * 100)}%</span>
-              </div>
-              <input type="range" id="slider-vol" min="0" max="100" step="1" value="${Math.round(settings.volume * 100)}" />
-            </div>
-
-            <div class="setting-row">
-              <div class="setting-head">
-                <span>Gesture sensitivity</span>
-                <span class="setting-val" id="val-sens">${Math.round(settings.touchSensitivity * 100)}%</span>
-              </div>
-              <input type="range" id="slider-sens" min="60" max="160" step="5" value="${Math.round(settings.touchSensitivity * 100)}" />
-            </div>
-          </div>
-
-          <div class="toggles-stack">
-            <div class="toggle-row" id="row-goggles">
-              <span>Goggles and visor snow</span>
-              <div class="toggle-switch ${settings.gogglesEnabled ? 'on' : ''}" id="toggle-goggles"></div>
-            </div>
-            <div class="toggle-row" id="row-drs">
-              <span>Dynamic resolution (DRS)</span>
-              <div class="toggle-switch ${settings.drsEnabled ? 'on' : ''}" id="toggle-drs"></div>
-            </div>
-            <div class="toggle-row" id="row-perf">
-              <span>FPS / Draw Calls counter</span>
-              <div class="toggle-switch ${settings.showPerfStats ? 'on' : ''}" id="toggle-perf"></div>
-            </div>
-          </div>
-
-          <div class="seg-group">
-            <div class="seg-label">Time of day</div>
-            <div class="seg-row" data-group="time">
-              <button type="button" class="seg-btn ${settings.timeOfDay === 'alpenglow' ? 'active' : ''}" data-time="alpenglow">Sunset</button>
-              <button type="button" class="seg-btn ${settings.timeOfDay === 'frost34' ? 'active' : ''}" data-time="frost34">Frost −34°</button>
-              <button type="button" class="seg-btn ${settings.timeOfDay === 'night' ? 'active' : ''}" data-time="night">Night</button>
-            </div>
-            <div class="seg-label">Snowfall [L]</div>
-            <div class="seg-row" data-group="weather">
-              <button type="button" class="seg-btn ${settings.weather === 'clear' ? 'active' : ''}" data-weather="clear">Clear</button>
-              <button type="button" class="seg-btn ${settings.weather === 'snowfall' ? 'active' : ''}" data-weather="snowfall">Snow</button>
-              <button type="button" class="seg-btn ${settings.weather === 'heavy_snow' ? 'active' : ''}" data-weather="heavy_snow">Heavy</button>
-              <button type="button" class="seg-btn ${settings.weather === 'blizzard' ? 'active' : ''}" data-weather="blizzard">Blizzard</button>
-            </div>
-          </div>
-
-          <div class="action-row">
-            <button type="button" class="btn-primary" id="btn-resume">Resume</button>
-            <button type="button" class="btn-secondary" id="btn-pause-restart">Restart [R]</button>
-          </div>
-        </div>
+          <footer class="panel-footer action-row">
+            <button type="button" class="btn-primary" id="btn-resume" data-action="resume">${t.resume}</button>
+            <button type="button" class="btn-secondary" id="btn-pause-restart" data-action="restart">${t.restart}</button>
+            <button type="button" class="btn-secondary" id="btn-pause-menu" data-action="menu">${t.menu}</button>
+          </footer>
+        </section>
       </div>
 
-      <!-- FINISH / CRASH RESULT OVERLAY -->
-      <div class="overlay-backdrop hidden" id="overlay-result">
-        <div class="panel panel-pause ui-interactive">
-          <div class="title-block">
-            <h1 id="result-heading" style="font-size:28px">Finish</h1>
-            <p class="title-sub" id="result-sub"></p>
+      <div class="overlay-backdrop" id="overlay-result">
+        <section class="panel panel-result ui-interactive" aria-labelledby="result-heading">
+          <header class="panel-header">
+            <h2 id="result-heading">${t.finish}</h2>${this.languageButtons('result')}
+          </header>
+          <div class="panel-scroll">
+            <p class="result-track" id="result-track"></p>
+            <div class="stats-grid" id="result-stats"></div>
+            <p class="result-note" id="result-sub"></p>
           </div>
+          <footer class="panel-footer action-row">
+            <button type="button" class="btn-primary" id="btn-result-restart" data-action="restart">${t.newRun}</button>
+            <button type="button" class="btn-secondary" id="btn-result-menu" data-action="menu">${t.menu}</button>
+          </footer>
+        </section>
+      </div>`;
 
-          <div class="stats-grid" id="result-stats"></div>
+    this.layer = this.el('hud-layer');
+    this.menuOverlay = this.el('overlay-menu');
+    this.pauseOverlay = this.el('overlay-pause');
+    this.resultOverlay = this.el('overlay-result');
+    this.trackTag = this.el('hud-track-tag');
+    this.trackDescription = this.el('track-description');
+    this.trackBest = this.el('track-pb');
+    this.timer = this.el('hud-timer');
+    this.split = this.el('hud-split');
+    this.distance = this.el('hud-dist');
+    this.progressTrack = this.el('hud-progress-track');
+    this.progressFill = this.el('hud-progress-fill');
+    this.speed = this.el('hud-speed');
+    this.surface = this.el('hud-surface');
+    this.fpsEl = this.el('hud-perf');
+    this.weatherChip = this.el('hud-weather-label');
+    this.alert = this.el('hud-alert');
+    this.alertCombo = this.el('hud-alert-combo');
+    this.gestureHint = this.el('touch-gesture-hint');
+    this.lastTimer = '';
+    this.lastSpeed = this.lastDistance = -1;
+    this.lastSurface = '';
+    this.syncTrackUI(this.selectedTrack);
+    this.syncWeatherUI(this.settings.weather);
+    this.updatePerfStats(this.fps, this.settings.showPerfStats);
+    this.showState();
+  }
 
-          <div class="action-row">
-            <button type="button" class="btn-primary" id="btn-result-restart">New run [R]</button>
-            <button type="button" class="btn-secondary" id="btn-result-menu">Tracks and optics</button>
-          </div>
-        </div>
-      </div>
-    `;
+  private readonly onClick = (event: MouseEvent): void => {
+    const button = (event.target as Element | null)?.closest('button');
+    if (!button) return;
+    const data = button.dataset;
+    if (data.language) {
+      if (data.language !== this.lang) this.callbacks.onSettingsChange({ language: data.language as Language });
+    } else if (data.track) {
+      this.callbacks.onSelectTrack(data.track as TrackId);
+    } else if (data.pauseTrack) {
+      this.callbacks.onStartRun(data.pauseTrack as TrackId);
+    } else if (data.time) {
+      this.callbacks.onSelectTime(data.time as TimeOfDay);
+    } else if (data.weather) {
+      this.callbacks.onSelectWeather(data.weather as WeatherPresetId);
+    } else if (data.quality) {
+      this.callbacks.onSettingsChange({ quality: data.quality as GraphicsQuality });
+    } else if (data.toggle) {
+      const key = TOGGLES.find((toggle) => toggle.key === data.toggle)?.key;
+      if (key) this.callbacks.onSettingsChange({ [key]: !this.settings[key] });
+    } else {
+      switch (data.action) {
+        case 'start': this.callbacks.onStartRun(this.selectedTrack); break;
+        case 'resume': this.callbacks.onResume(); break;
+        case 'restart': this.callbacks.onRestart(); break;
+        case 'menu': this.callbacks.onReturnToMenu(); break;
+        case 'pause': this.callbacks.onTogglePause(); break;
+        case 'weather': this.callbacks.onCycleWeather(); break;
+      }
+    }
+  };
 
-    // Bind cached DOM nodes
-    this.hudLayer = this.root.querySelector('#hud-layer')!;
-    this.trackTagEl = this.root.querySelector('#hud-track-tag')!;
-    this.timerEl = this.root.querySelector('#hud-timer')!;
-    this.splitEl = this.root.querySelector('#hud-split')!;
-    this.distEl = this.root.querySelector('#hud-dist')!;
-    this.progressFillEl = this.root.querySelector('#hud-progress-fill')!;
-    this.progressTrackEl = this.root.querySelector('#hud-progress-track')!;
-    this.speedEl = this.root.querySelector('#hud-speed')!;
-    this.surfaceEl = this.root.querySelector('#hud-surface')!;
-    this.weatherChipLabelEl = this.root.querySelector('#hud-weather-label')!;
-    this.perfEl = this.root.querySelector('#hud-perf')!;
-    this.alertEl = this.root.querySelector('#hud-alert')!;
-    this.alertTitleEl = this.root.querySelector('#hud-alert-title')!;
-    this.alertComboEl = this.root.querySelector('#hud-alert-combo')!;
-    this.gestureHintEl = this.root.querySelector('#touch-gesture-hint')!;
+  private readonly onInput = (event: Event): void => {
+    if (!(event.target instanceof HTMLInputElement)) return;
+    const key = SLIDERS.find((range) => range.key === (event.target as HTMLInputElement).dataset.slider)?.key;
+    if (!key) return;
+    const value = event.target.valueAsNumber;
+    this.callbacks.onSettingsChange({ [key]: key === 'focalMm' ? value : value / 100 });
+  };
 
-    this.menuOverlay = this.root.querySelector('#overlay-menu')!;
-    this.pauseOverlay = this.root.querySelector('#overlay-pause')!;
-    this.resultOverlay = this.root.querySelector('#overlay-result')!;
-    this.resultHeadingEl = this.root.querySelector('#result-heading')!;
-    this.resultSubEl = this.root.querySelector('#result-sub')!;
-    this.resultStatsEl = this.root.querySelector('#result-stats')!;
+  private syncPressed(attribute: string, value: string): void {
+    this.root.querySelectorAll<HTMLButtonElement>(`[data-${attribute}]`).forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.getAttribute(`data-${attribute}`) === value));
+    });
+  }
 
-    this.focalValEl = this.root.querySelector('#val-focal')!;
-    this.distValEl = this.root.querySelector('#val-dist')!;
-    this.bloomValEl = this.root.querySelector('#val-bloom')!;
-    this.grainValEl = this.root.querySelector('#val-grain')!;
-    this.visorSnowValEl = this.root.querySelector('#val-visor-snow')!;
-    this.volValEl = this.root.querySelector('#val-vol')!;
-    this.sensValEl = this.root.querySelector('#val-sens')!;
-    this.gogglesToggleEl = this.root.querySelector('#toggle-goggles')!;
-    this.drsToggleEl = this.root.querySelector('#toggle-drs')!;
-    this.perfToggleEl = this.root.querySelector('#toggle-perf')!;
-
-    // Event wiring
-    this.root.querySelector('#btn-hud-weather')!.addEventListener('click', () => {
-      this.callbacks.onCycleWeather();
-    });
-    this.root.querySelector('#btn-hud-pause-desktop')!.addEventListener('click', () => {
-      this.callbacks.onTogglePause();
-    });
-    this.root.querySelector('#btn-hud-pause-mobile')!.addEventListener('click', () => {
-      this.callbacks.onTogglePause();
-    });
-
-    this.root.querySelector('#btn-start')!.addEventListener('click', () => {
-      this.callbacks.onStartRun(this.selectedTrackId);
-    });
-    this.root.querySelector('#btn-resume')!.addEventListener('click', () => {
-      this.callbacks.onResume();
-    });
-    this.root.querySelector('#btn-pause-restart')!.addEventListener('click', () => {
-      this.callbacks.onRestart();
-    });
-    this.root.querySelector('#btn-result-restart')!.addEventListener('click', () => {
-      this.callbacks.onRestart();
-    });
-    this.root.querySelector('#btn-result-menu')!.addEventListener('click', () => {
-      this.callbacks.onReturnToMenu();
-    });
-
-    // Track selection cards in Start menu
-    this.root.querySelectorAll<HTMLButtonElement>('[data-track]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const trackId = btn.dataset.track as TrackId;
-        this.syncTrackUI(trackId);
-        this.callbacks.onSelectTrack(trackId);
+  public syncSettings(patch: Partial<GameSettings>): void {
+    if (patch.quality !== undefined) this.syncPressed('quality', patch.quality);
+    for (const { key } of TOGGLES) {
+      if (patch[key] === undefined) continue;
+      this.root.querySelectorAll<HTMLButtonElement>(`[data-toggle="${key}"]`).forEach((btn) => {
+        btn.setAttribute('aria-checked', String(this.settings[key]));
       });
-    });
-
-    // Track switcher buttons in Pause menu
-    this.root.querySelectorAll<HTMLButtonElement>('[data-pause-track]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const trackId = btn.dataset.pauseTrack as TrackId;
-        this.syncTrackUI(trackId);
-        this.callbacks.onStartRun(trackId);
+    }
+    for (const { key } of SLIDERS) {
+      if (patch[key] === undefined) continue;
+      const value = key === 'focalMm' ? this.settings[key] : Math.round(this.settings[key] * 100);
+      this.root.querySelectorAll<HTMLInputElement>(`[data-slider="${key}"]`).forEach((input) => {
+        if (input.valueAsNumber !== value) input.value = String(value);
       });
-    });
-
-    // Weather segmented buttons
-    this.root.querySelectorAll<HTMLButtonElement>('[data-weather]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const w = btn.dataset.weather as WeatherPresetId;
-        this.syncWeatherUI(w);
-        this.callbacks.onSelectWeather(w);
+      this.root.querySelectorAll<HTMLOutputElement>(`[data-value="${key}"]`).forEach((output) => {
+        output.value = this.sliderText(key, value);
       });
-    });
-    this.root.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((btn) => {
-      btn.addEventListener('click', () => this.callbacks.onSelectTime(btn.dataset.time as TimeOfDay));
-    });
+    }
+  }
 
-    // Quality segmented buttons (Ultra / High / Performance)
-    this.root.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const q = btn.dataset.quality as GraphicsQuality;
-        this.syncQualityUI(q);
-        this.callbacks.onSettingsChange({ quality: q });
-      });
-    });
-
-    // Live Optics, Audio & Touch Sliders
-    const focalSlider = this.root.querySelector('#slider-focal') as HTMLInputElement;
-    focalSlider.addEventListener('input', () => {
-      const mm = Number(focalSlider.value);
-      this.focalValEl.textContent = `${mm.toFixed(1)} mm`;
-      this.callbacks.onSettingsChange({ focalMm: mm });
-    });
-
-    const distSlider = this.root.querySelector('#slider-dist') as HTMLInputElement;
-    distSlider.addEventListener('input', () => {
-      const pct = Number(distSlider.value);
-      this.distValEl.textContent = `${pct}%`;
-      this.callbacks.onSettingsChange({ distortion: pct / 100 });
-    });
-
-    const bloomSlider = this.root.querySelector('#slider-bloom') as HTMLInputElement;
-    bloomSlider.addEventListener('input', () => {
-      const pct = Number(bloomSlider.value);
-      this.bloomValEl.textContent = `${pct}%`;
-      this.callbacks.onSettingsChange({ bloom: pct / 100 });
-    });
-
-    const grainSlider = this.root.querySelector('#slider-grain') as HTMLInputElement;
-    grainSlider.addEventListener('input', () => {
-      const pct = Number(grainSlider.value);
-      this.grainValEl.textContent = `${pct}%`;
-      this.callbacks.onSettingsChange({ filmGrain: pct / 100 });
-    });
-
-    const visorSnowSlider = this.root.querySelector('#slider-visor-snow') as HTMLInputElement;
-    visorSnowSlider.addEventListener('input', () => {
-      const pct = Number(visorSnowSlider.value);
-      this.visorSnowValEl.textContent = `${pct}%`;
-      this.callbacks.onSettingsChange({ visorSnow: pct / 100 });
-    });
-
-    const volSlider = this.root.querySelector('#slider-vol') as HTMLInputElement;
-    volSlider.addEventListener('input', () => {
-      const pct = Number(volSlider.value);
-      this.volValEl.textContent = `${pct}%`;
-      this.callbacks.onSettingsChange({ volume: pct / 100 });
-    });
-
-    const sensSlider = this.root.querySelector('#slider-sens') as HTMLInputElement;
-    sensSlider.addEventListener('input', () => {
-      const pct = Number(sensSlider.value);
-      this.sensValEl.textContent = `${pct}%`;
-      this.callbacks.onSettingsChange({ touchSensitivity: pct / 100 });
-    });
-
-    // Toggles
-    let gogglesOn = settings.gogglesEnabled;
-    this.root.querySelector('#row-goggles')!.addEventListener('click', () => {
-      gogglesOn = !gogglesOn;
-      this.gogglesToggleEl.classList.toggle('on', gogglesOn);
-      this.callbacks.onSettingsChange({ gogglesEnabled: gogglesOn });
-    });
-
-    let drsOn = settings.drsEnabled;
-    this.root.querySelector('#row-drs')!.addEventListener('click', () => {
-      drsOn = !drsOn;
-      this.drsToggleEl.classList.toggle('on', drsOn);
-      this.callbacks.onSettingsChange({ drsEnabled: drsOn });
-    });
-
-    let perfOn = settings.showPerfStats;
-    this.root.querySelector('#row-perf')!.addEventListener('click', () => {
-      perfOn = !perfOn;
-      this.perfToggleEl.classList.toggle('on', perfOn);
-      this.perfEl.classList.toggle('hidden', !perfOn);
-      this.callbacks.onSettingsChange({ showPerfStats: perfOn });
-    });
+  public syncLanguage(): void {
+    const activeId = (document.activeElement as HTMLElement | null)?.id;
+    const menuSettingsOpen = this.el<HTMLDetailsElement>('menu-settings').open;
+    const scrollPositions = [...this.root.querySelectorAll<HTMLElement>('.panel-scroll')].map((el) => el.scrollTop);
+    this.render();
+    this.el<HTMLDetailsElement>('menu-settings').open = menuSettingsOpen;
+    this.root.querySelectorAll<HTMLElement>('.panel-scroll').forEach((el, i) => { el.scrollTop = scrollPositions[i]; });
+    if (activeId) document.getElementById(activeId)?.focus({ preventScroll: true });
   }
 
   public syncTrackUI(trackId: TrackId): void {
-    this.selectedTrackId = trackId;
-    const cfg = TRACK_CONFIGS[trackId];
-    this.trackTagEl.textContent = cfg.name;
-    this.progressTrackEl.style.display = cfg.mode === 'sprint' ? 'block' : 'none';
+    this.selectedTrack = trackId;
+    const track = TRACKS[this.lang][trackId];
+    this.trackTag.textContent = track.name;
+    this.trackDescription.textContent = track.description;
+    this.progressTrack.hidden = TRACK_CONFIGS[trackId].mode !== 'sprint';
+    this.lastDistance = -1;
+    this.syncPressed('track', trackId);
+    this.syncPressed('pause-track', trackId);
+    this.updateTrackBest();
+  }
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-track]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.track === trackId);
-    });
-    this.root.querySelectorAll<HTMLButtonElement>('[data-pause-track]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.pauseTrack === trackId);
-    });
+  private updateTrackBest(): void {
+    const best = this.trackBestTimes[this.selectedTrack];
+    this.trackBest.hidden = TRACK_CONFIGS[this.selectedTrack].mode !== 'sprint';
+    this.trackBest.classList.toggle('muted', best === null);
+    this.trackBest.textContent = best === null ? this.t.noRecord : `${formatTime(best)} · ${this.t.ghost}`;
   }
 
   public syncTrackBestTimes(trackBestTimes: Record<TrackId, number | null>): void {
-    for (const id of TRACK_ORDER) {
-      const el = this.root.querySelector<HTMLElement>(`[data-pb="${id}"]`);
-      if (!el) continue;
-      const cfg = TRACK_CONFIGS[id];
-      if (cfg.mode !== 'sprint') continue;
-      const pb = trackBestTimes[id];
-      if (pb !== null) {
-        el.textContent = `PB ${formatTime(pb)} · GHOST`;
-        el.classList.remove('muted');
-      } else {
-        el.textContent = 'NO RECORD';
-        el.classList.add('muted');
-      }
-    }
+    this.trackBestTimes = trackBestTimes;
+    this.updateTrackBest();
   }
 
   public syncWeatherUI(weather: WeatherPresetId): void {
-    const labels: Record<string, string> = {
-      clear: 'CLEAR', snowfall: 'SNOW', heavy_snow: 'HEAVY SNOW', blizzard: 'BLIZZARD',
-    };
-    this.weatherChipLabelEl.textContent = labels[weather];
-    this.root.querySelectorAll<HTMLButtonElement>('[data-weather]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.weather === weather);
-    });
+    this.weatherChip.textContent = WEATHER_LABELS[this.lang][weather];
+    this.syncPressed('weather', weather);
   }
 
   public syncTimeUI(time: TimeOfDay): void {
-    this.root.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.time === time);
-    });
-  }
-
-  public syncQualityUI(quality: GraphicsQuality): void {
-    this.root.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.quality === quality);
-    });
+    this.syncPressed('time', time);
   }
 
   public showFirstRunGestureHint(): void {
     if (!this.isTouch || this.gestureHintShownOnce) return;
     this.gestureHintShownOnce = true;
-    this.gestureHintEl.classList.remove('hidden');
-    if (this.gestureHintTimeout !== null) {
-      window.clearTimeout(this.gestureHintTimeout);
-    }
-    this.gestureHintTimeout = window.setTimeout(() => {
-      this.dismissGestureHint();
-    }, 3200);
+    this.gestureHint.classList.remove('hidden');
+    this.gestureTimeout = window.setTimeout(() => this.dismissGestureHint(), 3200);
   }
 
   public dismissGestureHint(): void {
-    this.gestureHintEl.classList.add('hidden');
-    if (this.gestureHintTimeout !== null) {
-      window.clearTimeout(this.gestureHintTimeout);
-      this.gestureHintTimeout = null;
+    this.gestureHint.classList.add('hidden');
+    window.clearTimeout(this.gestureTimeout);
+  }
+
+  public updatePerfStats(fps: number, visible: boolean): void {
+    this.fps = fps;
+    this.fpsEl.hidden = !visible;
+    if (visible) {
+      const value = `${fps} FPS`;
+      if (this.fpsEl.textContent !== value) this.fpsEl.textContent = value;
     }
   }
 
-  public updatePerfStats(snap: PerfStatsSnapshot, visible: boolean): void {
-    this.perfEl.classList.toggle('hidden', !visible);
-    if (!visible) return;
-    this.perfEl.textContent = `${snap.fps} FPS · ${snap.drawCalls} DC · ${snap.resScalePct}%`;
+  public setState(state: GameState, trackId: TrackId, bestTime: number | null, result?: ResultData): void {
+    this.state = state;
+    this.bestTime = bestTime;
+    this.result = result;
+    if (trackId !== this.selectedTrack) this.syncTrackUI(trackId);
+    this.alert.classList.remove('visible');
+    this.showState();
+    if (state === 'paused') this.el('btn-resume').focus({ preventScroll: true });
+    if (state === 'crashed' || state === 'finished') this.el('btn-result-restart').focus({ preventScroll: true });
   }
 
-  public setState(
-    state: GameState,
-    trackId: TrackId,
-    bestSprintSec: number | null,
-    resultData?: {
-      crashed: boolean;
-      newRecord: boolean;
-      mode: GameMode;
-      telemetry: RunTelemetry;
-    }
-  ): void {
-    this.hudLayer.classList.toggle('hidden', state !== 'playing');
-    this.menuOverlay.classList.toggle('hidden', state !== 'menu');
-    this.pauseOverlay.classList.toggle('hidden', state !== 'paused');
-    this.resultOverlay.classList.toggle('hidden', state !== 'finished' && state !== 'crashed');
+  private showState(): void {
+    setShown(this.layer, this.state === 'playing');
+    setShown(this.menuOverlay, this.state === 'menu');
+    setShown(this.pauseOverlay, this.state === 'paused');
+    const showResult = this.state === 'finished' || this.state === 'crashed';
+    setShown(this.resultOverlay, showResult);
+    if (showResult && this.result) this.renderResult(this.result);
+  }
 
-    const cfg = TRACK_CONFIGS[trackId];
-
-    if (resultData && (state === 'finished' || state === 'crashed')) {
-      const t = resultData.telemetry;
-      if (resultData.crashed) {
-      this.resultHeadingEl.textContent = 'Crash';
-        this.resultSubEl.textContent =
-          resultData.mode === 'sprint'
-            ? `${cfg.name} · crashed at ${Math.round(t.distanceM)} m.`
-            : `${cfg.name} · distance ${Math.round(t.distanceM)} m.`;
-      } else {
-        this.resultHeadingEl.textContent = resultData.newRecord
-          ? `Record · ${cfg.name}`
-          : `Finish · ${cfg.name}`;
-        this.resultSubEl.textContent = resultData.newRecord
-          ? 'This track’s ghost run is saved to localStorage.'
-          : bestSprintSec !== null
-            ? `Track best time: ${formatTime(bestSprintSec)}`
-            : 'Sprint complete.';
-      }
-
-      this.resultStatsEl.innerHTML = `
-        <div class="stat-item">
-          <span class="stat-label">Time</span>
-          <span class="stat-value">${formatTime(t.elapsedSec)}</span>
-        </div>
-        <div class="stat-item">
-          <span class="stat-label">Distance</span>
-          <span class="stat-value">${Math.round(t.distanceM)} m</span>
-        </div>
-        <div class="stat-item">
-          <span class="stat-label">Top speed</span>
-          <span class="stat-value">${Math.round(t.maxSpeedKmh)} km/h</span>
-        </div>
-        <div class="stat-item">
-          <span class="stat-label">Near-Miss</span>
-          <span class="stat-value">${t.nearMissTotal}</span>
-        </div>
-      `;
-    }
+  private renderResult(result: ResultData): void {
+    const t = this.t;
+    const values = result.telemetry;
+    this.el('result-heading').textContent = result.crashed ? t.crash : result.newRecord ? t.record : t.finish;
+    this.el('result-track').textContent = TRACKS[this.lang][this.selectedTrack].name;
+    this.el('result-sub').textContent = result.newRecord ? t.ghostSaved
+      : result.mode === 'sprint' && this.bestTime !== null ? `${t.bestTime}: ${formatTime(this.bestTime)}`
+        : result.crashed ? '' : t.sprintComplete;
+    const stats = [
+      [t.time, formatTime(values.elapsedSec)], [t.distance, `${Math.round(values.distanceM)} ${t.metres}`],
+      [t.topSpeed, `${Math.round(values.maxSpeedKmh)} ${t.kmh}`], [t.nearMiss, values.nearMissTotal],
+    ];
+    this.el('result-stats').innerHTML = stats.map(([label, value]) =>
+      `<div class="stat-item"><span class="stat-label">${label}</span><span class="stat-value tabular">${value}</span></div>`).join('');
   }
 
   public showNearMiss(combo: number): void {
-    this.alertTitleEl.textContent = 'NEAR MISS · +BOOST';
-    this.alertComboEl.textContent = `×${combo}`;
-    this.alertEl.classList.add('visible');
-
-    if (this.alertHideTimeout !== null) {
-      window.clearTimeout(this.alertHideTimeout);
-    }
-    this.alertHideTimeout = window.setTimeout(() => {
-      this.alertEl.classList.remove('visible');
-    }, 1150);
+    this.alertCombo.textContent = `×${combo}`;
+    this.alert.classList.add('visible');
+    window.clearTimeout(this.alertTimeout);
+    this.alertTimeout = window.setTimeout(() => this.alert.classList.remove('visible'), 1150);
   }
 
-  public updateTelemetry(t: RunTelemetry, mode: GameMode): void {
-    this.timerEl.textContent = formatTime(t.elapsedSec);
+  public updateTelemetry(run: RunTelemetry, mode: GameMode): void {
+    const t = this.t;
+    const timer = formatTime(run.elapsedSec);
+    if (timer !== this.lastTimer) this.timer.textContent = this.lastTimer = timer;
 
-    if (mode === 'sprint' && t.ghostDeltaSec !== null) {
-      this.splitEl.style.display = 'inline-block';
-      const ahead = t.ghostDeltaSec <= 0;
-      const sign = ahead ? '−' : '+';
-      this.splitEl.textContent = `${sign}${Math.abs(t.ghostDeltaSec).toFixed(2)}s`;
-      this.splitEl.className = `hud-split tabular ${ahead ? 'ahead' : 'behind'}`;
-    } else {
-      this.splitEl.style.display = 'none';
+    const delta = mode === 'sprint' ? run.ghostDeltaSec : null;
+    this.split.hidden = delta === null;
+    if (delta !== null) {
+      const ahead = delta <= 0;
+      this.split.textContent = `${ahead ? '−' : '+'}${Math.abs(delta).toFixed(2)} ${t.seconds}`;
+      this.split.classList.toggle('ahead', ahead);
+      this.split.classList.toggle('behind', !ahead);
     }
 
-    const distRounded = Math.round(t.distanceM);
-    const distText =
-      mode === 'sprint' ? `${distRounded} / ${t.targetDistanceM} m` : `${distRounded} m`;
-    if (distText !== this.lastDistText) {
-      this.distEl.textContent = distText;
-      this.lastDistText = distText;
+    const metres = Math.round(run.distanceM);
+    if (metres !== this.lastDistance) {
+      this.distance.textContent = mode === 'sprint' ? `${metres} / ${run.targetDistanceM} ${t.metres}` : `${metres} ${t.metres}`;
+      if (mode === 'sprint') this.progressFill.style.transform = `scaleX(${Math.min(1, metres / run.targetDistanceM)})`;
+      this.lastDistance = metres;
     }
 
-    if (mode === 'sprint') {
-      const pct = Math.min(100, (t.distanceM / Math.max(1, t.targetDistanceM)) * 100);
-      this.progressFillEl.style.width = `${pct.toFixed(1)}%`;
+    const speed = Math.round(run.speedKmh);
+    if (speed !== this.lastSpeed) {
+      this.speed.textContent = String(speed);
+      this.speed.classList.toggle('fast', run.speedKmh >= 105);
+      this.lastSpeed = speed;
     }
+    const surface = run.isAirborne ? 'airborne' : run.brakeIntensity > 0.32 ? 'braking'
+      : run.iceFactor > 0.35 ? 'ice' : run.groomFactor > 0.55 ? 'velvet' : 'powder';
+    if (surface !== this.lastSurface) {
+      this.surface.textContent = t[surface];
+      this.surface.classList.toggle('ice', surface === 'ice');
+      this.lastSurface = surface;
+    }
+  }
 
-    const spdStr = `${Math.round(t.speedKmh)}`;
-    if (spdStr !== this.lastSpeedText) {
-      this.speedEl.textContent = spdStr;
-      this.speedEl.classList.toggle('fast', t.speedKmh >= 105);
-      this.lastSpeedText = spdStr;
-    }
-
-    const surfaceStr = t.isAirborne
-      ? 'AIRBORNE'
-      : t.brakeIntensity > 0.32
-        ? 'HOCKEY STOP'
-        : t.iceFactor > 0.35
-          ? 'ICE'
-          : t.groomFactor > 0.55
-            ? 'VELVET'
-            : 'POWDER';
-    if (surfaceStr !== this.lastSurfaceText) {
-      this.surfaceEl.textContent = surfaceStr;
-      this.surfaceEl.classList.toggle('ice', surfaceStr === 'ICE');
-      this.lastSurfaceText = surfaceStr;
-    }
+  public dispose(): void {
+    this.root.removeEventListener('click', this.onClick);
+    this.root.removeEventListener('input', this.onInput);
+    window.clearTimeout(this.alertTimeout);
+    window.clearTimeout(this.gestureTimeout);
   }
 }

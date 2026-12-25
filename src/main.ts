@@ -1,4 +1,7 @@
+import '@fontsource-variable/manrope';
+import '@fontsource-variable/oswald';
 import './ui/styles.css';
+import './ui/panels.css';
 import { AlpineSkiGame } from './core/game';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;

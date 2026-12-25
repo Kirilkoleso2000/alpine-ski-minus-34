@@ -148,6 +148,7 @@ export class InputController {
     const isEsc = e.code === 'Escape' || e.key === 'Escape';
     const isPauseKey = isEsc || e.code === 'KeyP';
     const tag = (e.target as HTMLElement | null)?.tagName;
+    if ((tag === 'BUTTON' || tag === 'SUMMARY') && (e.code === 'Space' || e.key === ' ')) return;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
       if (isEsc && !e.repeat) {
         e.preventDefault();

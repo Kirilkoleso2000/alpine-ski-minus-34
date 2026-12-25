@@ -389,7 +389,10 @@ export function createAlpinePropMaterial(
             vColor *= instanceColor;
           #endif
           vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
-          vWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+          // Cofactor columns give the inverse-transpose direction, including ramp shear.
+          mat3 m = mat3(modelMatrix * instanceMatrix);
+          mat3 cofactors = mat3(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1]));
+          vWorldNormal = normalize(cofactors * normal);
         #else
           vec4 worldPos = modelMatrix * vec4(position, 1.0);
           vWorldNormal = normalize(mat3(modelMatrix) * normal);

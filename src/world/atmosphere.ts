@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../core/rng';
-import { MAX_ACTIVE_LAMPS, TimeOfDay } from '../core/types';
+import { MAX_ACTIVE_LAMPS, TIMES, TimeOfDay, WeatherPresetId } from '../core/types';
 import { HelmetCamera } from '../camera/helmetCamera';
 import { AlpineTrack } from './track';
 
@@ -47,13 +47,12 @@ export interface AtmosphereUniforms {
   uHeadlampDir: { value: THREE.Vector3 };
   uHeadlampIntensity: { value: number };
   uDiamondDust: { value: number };
+  uStorm: { value: number };
   uLampPos: { value: THREE.Vector4[] };
   uLampCount: { value: number };
 }
 
-export const WEATHER_ORDER: TimeOfDay[] = ['alpenglow', 'frost34', 'night'];
-
-export const WEATHER_PRESETS: Record<string, WeatherPresetConfig> = {
+export const WEATHER_PRESETS: Record<TimeOfDay, WeatherPresetConfig> = {
   alpenglow: {
     id: 'alpenglow',
     label: 'ALPENGLOW',
@@ -98,6 +97,28 @@ export const WEATHER_PRESETS: Record<string, WeatherPresetConfig> = {
     bloomThreshold: 1.16,
     exposure: 1.0,
   },
+  evening: {
+    id: 'evening',
+    label: 'BLUE HOUR',
+    sunDir: new THREE.Vector3(0.38, 0.048, -0.92).normalize(),
+    sunColor: new THREE.Color().setRGB(0.64, 0.31, 0.28),
+    skyShadowColor: new THREE.Color().setRGB(0.052, 0.089, 0.245),
+    sssColor: new THREE.Color().setRGB(0.38, 0.19, 0.38),
+    fogColor: new THREE.Color().setRGB(0.144, 0.159, 0.32),
+    sunMieColor: new THREE.Color().setRGB(1.15, 0.38, 0.19),
+    skyZenithColor: new THREE.Color().setRGB(0.009, 0.018, 0.09),
+    skyHorizonColor: new THREE.Color().setRGB(0.32, 0.155, 0.295),
+    fogDensity: 0.0036,
+    heightFalloff: 0.012,
+    mieStrength: 0.58,
+    headlampFactor: 0.28,
+    starIntensity: 0.45,
+    diamondDustFactor: 0.46,
+    gradeTint: new THREE.Color().setRGB(1.01, 0.98, 1.06),
+    bloomStrength: 0.45,
+    bloomThreshold: 1.08,
+    exposure: 1.0,
+  },
   night: {
     id: 'night',
     label: 'NIGHT',
@@ -140,6 +161,7 @@ export class AlpineAtmosphere {
   public currentBloomThreshold = 1.16;
   public currentExposure = 1.02;
   public currentNightFactor = 0;
+  public weather: WeatherPresetId = 'clear';
 
   private readonly skyMat: THREE.ShaderMaterial;
   private readonly skyZenithUniform = new THREE.Color();
@@ -168,6 +190,7 @@ export class AlpineAtmosphere {
       uHeadlampDir: { value: new THREE.Vector3(0, -0.2, -1) },
       uHeadlampIntensity: { value: 0 },
       uDiamondDust: { value: initial.diamondDustFactor },
+      uStorm: { value: 0 },
       uLampPos: { value: lampArray },
       uLampCount: { value: 0 },
     };
@@ -194,6 +217,8 @@ export class AlpineAtmosphere {
         uSunDir: this.uniforms.uSunDir,
         uZenithColor: { value: this.skyZenithUniform },
         uHorizonColor: { value: this.skyHorizonUniform },
+        uFogColor: this.uniforms.uFogColor,
+        uStorm: this.uniforms.uStorm,
         uSunMieColor: this.uniforms.uSunMieColor,
         uMieStrength: this.uniforms.uMieStrength,
         uStarIntensity: { value: 0.0 },
@@ -211,6 +236,8 @@ export class AlpineAtmosphere {
         uniform vec3 uSunDir;
         uniform vec3 uZenithColor;
         uniform vec3 uHorizonColor;
+        uniform vec3 uFogColor;
+        uniform float uStorm;
         uniform vec3 uSunMieColor;
         uniform float uMieStrength;
         uniform float uStarIntensity;
@@ -245,7 +272,7 @@ export class AlpineAtmosphere {
           vec3 dir = normalize(vDir);
           float h = clamp(dir.y, 0.0, 1.0);
 
-          float horizonPow = pow(1.0 - h, 2.85);
+          float horizonPow = pow(1.0 - h, 2.85 + 3.8 * uNightFactor);
           vec3 sky = mix(uZenithColor, uHorizonColor, horizonPow);
 
           if (dir.y < 0.0) {
@@ -272,13 +299,13 @@ export class AlpineAtmosphere {
           float dayWeight = 1.0 - uNightFactor;
           sky += uSunMieColor * sunDisc * (2.9 * uMieStrength + 0.5) * dayWeight;
 
-          if (uNightFactor > 0.01) {
+          if (uNightFactor > 0.38) {
+            float nightMask = smoothstep(0.38, 0.96, uNightFactor);
             float moonDisc = smoothstep(0.9991, 0.99965, sunCos);
             float moonGlow = pow(sunCos, 64.0) * 0.28;
-            sky += vec3(0.55, 0.68, 0.95) * (moonDisc * 0.82 + moonGlow) * uNightFactor;
+            sky += vec3(0.55, 0.68, 0.95) * (moonDisc * 0.82 + moonGlow) * nightMask;
 
             // Layered aurora curtains with slow motion, vertical folds and a cool violet edge.
-            float nightMask = smoothstep(0.38, 0.96, uNightFactor);
             float azimuth = atan(dir.z, dir.x);
             float broadNoise = noise2(vec2(azimuth * 1.7 - uTime * 0.018, 2.4 + uTime * 0.009));
             float ribbonCenter = 0.38
@@ -304,19 +331,21 @@ export class AlpineAtmosphere {
               vec3 cellCenter = normalize(starCell + 0.5);
               float d = length(dir - cellCenter) * 290.0;
               float twinkle = 0.68 + 0.32 * sin(uTime * 2.2 + rnd * 110.0);
-              float starBright = smoothstep(0.36, 0.08, d) * twinkle * smoothstep(0.04, 0.28, dir.y);
+              float starBright = (1.0 - smoothstep(0.08, 0.36, d)) * twinkle * smoothstep(0.04, 0.28, dir.y);
               vec3 starHue = mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.92, 0.82), fract(rnd * 37.0));
               sky += starHue * starBright * 0.92 * uStarIntensity;
             }
           }
 
-          gl_FragColor = vec4(sky, 1.0);
+          gl_FragColor = vec4(mix(sky, uFogColor, min(0.97, uStorm * 1.28)), 1.0);
         }
       `,
     });
 
     this.skyMesh = new THREE.Mesh(skyGeo, this.skyMat);
     this.skyMesh.frustumCulled = false;
+    // Let opaque scenery occlude the expensive cloud and aurora fragments.
+    this.skyMesh.renderOrder = 100;
   }
 
   public addToScene(scene: THREE.Scene): void {
@@ -357,8 +386,8 @@ export class AlpineAtmosphere {
   }
 
   public cyclePreset(): TimeOfDay {
-    const idx = WEATHER_ORDER.indexOf(this.currentPresetId);
-    const next = WEATHER_ORDER[(idx + 1) % WEATHER_ORDER.length];
+    const idx = TIMES.indexOf(this.currentPresetId);
+    const next = TIMES[(idx + 1) % TIMES.length];
     this.setPreset(next, false);
     return next;
   }
@@ -370,6 +399,12 @@ export class AlpineAtmosphere {
   public update(dt: number, elapsed: number, helmetCam: HelmetCamera, track?: AlpineTrack): void {
     const target = WEATHER_PRESETS[this.currentPresetId];
     const t = clamp(dt * 4.5, 0, 1);
+    // One gust envelope drives visibility, sky and wind across every time of day.
+    const gust = this.weather === 'blizzard'
+      ? 0.79 + 0.15 * Math.sin(elapsed * 1.8) + 0.06 * Math.sin(elapsed * 4.7)
+      : 0;
+    const storm = this.uniforms.uStorm.value += (gust - this.uniforms.uStorm.value) * t;
+    const haze = this.weather === 'heavy_snow' ? 0.005 : this.weather === 'snowfall' ? 0.0015 : 0;
 
     this.uniforms.uTime.value = elapsed;
     this.uniforms.uSunDir.value.lerp(target.sunDir, t).normalize();
@@ -379,11 +414,12 @@ export class AlpineAtmosphere {
     this.uniforms.uFogColor.value.lerp(target.fogColor, t);
     this.uniforms.uSunMieColor.value.lerp(target.sunMieColor, t);
 
-    this.uniforms.uFogDensity.value += (target.fogDensity - this.uniforms.uFogDensity.value) * t;
+    const fog = target.fogDensity + haze + storm * 0.034;
+    this.uniforms.uFogDensity.value += (fog - this.uniforms.uFogDensity.value) * t;
     this.uniforms.uHeightFalloff.value +=
       (target.heightFalloff - this.uniforms.uHeightFalloff.value) * t;
     this.uniforms.uMieStrength.value +=
-      (target.mieStrength - this.uniforms.uMieStrength.value) * t;
+      (target.mieStrength * (1 - 0.9 * storm) - this.uniforms.uMieStrength.value) * t;
     this.uniforms.uDiamondDust.value +=
       (target.diamondDustFactor - this.uniforms.uDiamondDust.value) * t;
 
@@ -407,11 +443,9 @@ export class AlpineAtmosphere {
       : 0;
     this.uniforms.uLampCount.value = lampCount;
 
-    // On floodlit Night Piste, keep skier headlamp softer so warm streetlamp pools stay the star!
-    const lampScale = lampCount > 0 ? 0.56 : 1.0;
     this.uniforms.uHeadlampPos.value.copy(helmetCam.headlampPos);
     this.uniforms.uHeadlampDir.value.copy(helmetCam.headlampDir);
-    this.uniforms.uHeadlampIntensity.value = helmetCam.headlampIntensity * lampScale;
+    this.uniforms.uHeadlampIntensity.value = helmetCam.headlampIntensity;
 
     // Reassign 3 real PointLights to the 3 lamps closest to camera (zero alloc)
     const lamps = this.uniforms.uLampPos.value;

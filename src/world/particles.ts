@@ -4,11 +4,11 @@ import { SkiPhysics } from '../physics/skiPhysics';
 import { ALPINE_COMMON_GLSL } from '../shaders/atmosphereGlsl';
 import { AtmosphereUniforms } from './atmosphere';
 
-const WEATHER_SNOW_INTENSITY: Record<string, number> = {
-  clear: 0, snowfall: 1.2, heavy_snow: 1.5, blizzard: 1.8,
+const WEATHER_SNOW_INTENSITY: Record<WeatherPresetId, number> = {
+  clear: 0, snowfall: 1.2, heavy_snow: 1.5, blizzard: 2.1,
 };
-const WEATHER_WIND: Record<string, number> = {
-  clear: 0, snowfall: 1.0, heavy_snow: 2.0, blizzard: 4.2,
+const WEATHER_WIND: Record<WeatherPresetId, number> = {
+  clear: 0, snowfall: 1.0, heavy_snow: 2.0, blizzard: 13.0,
 };
 
 const POWDER_COUNT = 340;
@@ -64,16 +64,16 @@ export class AlpineParticles {
   private readonly tmpScale = new THREE.Vector3();
 
   // 3. Ambient snowfall / diamond ice dust volume
-  private readonly airPositions = new Float32Array(SNOW_VOLUME_ULTRA * 3);
-  private readonly airSeeds = new Float32Array(SNOW_VOLUME_ULTRA);
-  private readonly airPosAttr: THREE.BufferAttribute;
   private readonly airPoints: THREE.Points;
+  private readonly storm: AtmosphereUniforms['uStorm'];
+  private readonly airDrift = new THREE.Vector3();
   private activeAirCount = SNOW_VOLUME_HIGH;
   private qualityAirCount = SNOW_VOLUME_HIGH;
   private snowIntensity = 0.5;
   private windStrength = 0.5;
 
   constructor(atmo: AtmosphereUniforms) {
+    this.storm = atmo.uStorm;
     // ================= 1. BACKLIT POWDER PLUMES =================
     const sprayGeo = new THREE.BufferGeometry();
     this.sprayPosAttr = new THREE.BufferAttribute(this.sprayPositions, 3);
@@ -261,18 +261,18 @@ export class AlpineParticles {
     this.chunkMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
     // ================= 3. AMBIENT SNOWFALL & DIAMOND DUST =================
+    const airPositions = new Float32Array(SNOW_VOLUME_ULTRA * 3);
+    const airSeeds = new Float32Array(SNOW_VOLUME_ULTRA);
     for (let i = 0; i < SNOW_VOLUME_ULTRA; i++) {
-      this.airPositions[i * 3] = (Math.random() * 2 - 1) * SNOW_BOX_HALF_X;
-      this.airPositions[i * 3 + 1] = (Math.random() * 2 - 1) * SNOW_BOX_HALF_Y;
-      this.airPositions[i * 3 + 2] = (Math.random() * 2 - 1) * SNOW_BOX_HALF_Z;
-      this.airSeeds[i] = Math.random();
+      airPositions[i * 3] = (Math.random() * 2 - 1) * SNOW_BOX_HALF_X;
+      airPositions[i * 3 + 1] = (Math.random() * 2 - 1) * SNOW_BOX_HALF_Y;
+      airPositions[i * 3 + 2] = (Math.random() * 2 - 1) * SNOW_BOX_HALF_Z;
+      airSeeds[i] = Math.random();
     }
 
     const airGeo = new THREE.BufferGeometry();
-    this.airPosAttr = new THREE.BufferAttribute(this.airPositions, 3);
-    this.airPosAttr.setUsage(THREE.DynamicDrawUsage);
-    airGeo.setAttribute('position', this.airPosAttr);
-    airGeo.setAttribute('aSeed', new THREE.BufferAttribute(this.airSeeds, 1));
+    airGeo.setAttribute('position', new THREE.BufferAttribute(airPositions, 3));
+    airGeo.setAttribute('aSeed', new THREE.BufferAttribute(airSeeds, 1));
     airGeo.setDrawRange(0, this.activeAirCount);
 
     const airMat = new THREE.ShaderMaterial({
@@ -281,6 +281,9 @@ export class AlpineParticles {
       blending: THREE.AdditiveBlending,
       uniforms: {
         uTime: atmo.uTime,
+        uStorm: atmo.uStorm,
+        uAirDrift: { value: this.airDrift },
+        uAirHalfSize: { value: new THREE.Vector3(SNOW_BOX_HALF_X, SNOW_BOX_HALF_Y, SNOW_BOX_HALF_Z) },
         uSunDir: atmo.uSunDir,
         uSunColor: atmo.uSunColor,
         uSkyShadowColor: atmo.uSkyShadowColor,
@@ -295,6 +298,9 @@ export class AlpineParticles {
       vertexShader: /* glsl */ `
         attribute float aSeed;
         uniform float uTime;
+        uniform float uStorm;
+        uniform vec3 uAirDrift;
+        uniform vec3 uAirHalfSize;
         uniform float uDiamondDust;
         uniform float uHeadlampIntensity;
         varying float vSeed;
@@ -303,12 +309,16 @@ export class AlpineParticles {
 
         void main() {
           vSeed = aSeed;
-          vec4 worldPos = modelMatrix * vec4(position, 1.0);
-          vWorldPos = worldPos.xyz;
-          vec4 mvPos = viewMatrix * worldPos;
+          // Tile a static point buffer around the camera. A shared wind offset preserves
+          // the direction of a gust without streaming thousands of positions each frame.
+          float phase = uTime * 1.7 + aSeed * 23.0;
+          vec3 flutter = vec3(sin(phase) * 0.85, -aSeed * uTime * 3.2, cos(phase * 0.73) * 0.65);
+          vec3 local = mod(position + uAirDrift + flutter - cameraPosition + uAirHalfSize, 2.0 * uAirHalfSize);
+          vWorldPos = cameraPosition + local - uAirHalfSize;
+          vec4 mvPos = viewMatrix * vec4(vWorldPos, 1.0);
           vDist = -mvPos.z;
-          float baseSize = mix(2.2, 5.0, aSeed) * mix(0.9, 1.38, max(uDiamondDust, uHeadlampIntensity * 0.9));
-          gl_PointSize = clamp(baseSize * (18.0 / max(vDist, 1.0)), 1.5, 10.0);
+          float baseSize = mix(2.2, 5.0, aSeed) * mix(0.9, 1.38, max(uDiamondDust, min(1.0, uHeadlampIntensity * 0.9)));
+          gl_PointSize = clamp(baseSize * (18.0 / max(vDist, 1.0)) * (1.0 + 0.22 * uStorm), 1.5, 11.0);
           gl_Position = projectionMatrix * mvPos;
         }
       `,
@@ -316,6 +326,7 @@ export class AlpineParticles {
         ${ALPINE_COMMON_GLSL}
 
         uniform float uTime;
+        uniform float uStorm;
         uniform vec3 uSunDir;
         uniform vec3 uSunColor;
         uniform vec3 uSkyShadowColor;
@@ -333,11 +344,13 @@ export class AlpineParticles {
 
         void main() {
           vec2 p = gl_PointCoord - 0.5;
-          float r2 = dot(p, p);
+          float acrossWind = dot(p, vec2(0.38, 0.925));
+          float r2 = dot(p, p) + acrossWind * acrossWind * uStorm * 4.2;
           if (r2 > 0.25) discard;
 
-          float soft = pow(1.0 - r2 * 4.0, 2.0);
-          float core = smoothstep(0.055, 0.008, r2);
+          float edge = 1.0 - r2 * 4.0;
+          float soft = edge * edge;
+          float core = 1.0 - smoothstep(0.008, 0.055, r2);
           float distFade = smoothstep(2.4, 5.4, vDist) * (1.0 - smoothstep(22.0, 34.0, vDist));
 
           vec3 V = normalize(vWorldPos - cameraPosition);
@@ -368,9 +381,9 @@ export class AlpineParticles {
           // Clamp HDR per-flake energy to 2.2 so bloom stays cleanly circular
           col = min(col, vec3(2.2));
 
-          float nightDim = mix(1.0, 0.08, uHeadlampIntensity);
+          float daylight = clamp(dot(uSunColor, vec3(0.21, 0.72, 0.07)) * 1.5, 0.08, 1.0);
           float alpha = (soft * 0.72 + core * 0.32) * distFade *
-            (0.24 * nightDim + uDiamondDust * 0.42 * nightDim + lampMask * 1.45 + sMask * 1.35);
+            ((0.24 + uDiamondDust * 0.42 + uStorm * 0.9) * daylight + lampMask * 1.45 + sMask * 1.35);
           gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94));
         }
       `,
@@ -380,7 +393,7 @@ export class AlpineParticles {
     this.airPoints.frustumCulled = false;
 
     this.group.add(this.sprayPoints, this.chunkMesh, this.airPoints);
-    this.reset(0, 2, 0);
+    this.reset();
   }
 
   public setQuality(quality: GraphicsQuality): void {
@@ -409,9 +422,14 @@ export class AlpineParticles {
       Math.round(this.qualityAirCount * this.snowIntensity)
     );
     this.airPoints.geometry.setDrawRange(0, this.activeAirCount);
+    this.airPoints.visible = this.activeAirCount > 0;
   }
 
-  public reset(camX: number, camY: number, camZ: number): void {
+  public reset(): void {
+    this.sprayPoints.visible = false;
+    this.chunkMesh.visible = false;
+    this.emitAccum = 0;
+    this.chunkEmitAccum = 0;
     for (let i = 0; i < POWDER_COUNT; i++) {
       this.sprayAges[i] = 999;
       this.sprayLifes[i] = 1;
@@ -431,12 +449,7 @@ export class AlpineParticles {
     }
     this.chunkMesh.instanceMatrix.needsUpdate = true;
 
-    for (let i = 0; i < SNOW_VOLUME_ULTRA; i++) {
-      this.airPositions[i * 3] = camX + (Math.random() * 2 - 1) * SNOW_BOX_HALF_X;
-      this.airPositions[i * 3 + 1] = camY + (Math.random() * 2 - 1) * SNOW_BOX_HALF_Y;
-      this.airPositions[i * 3 + 2] = camZ + (Math.random() * 2 - 1) * SNOW_BOX_HALF_Z;
-    }
-    this.airPosAttr.needsUpdate = true;
+    this.airDrift.set(0, 0, 0);
   }
 
   /**
@@ -553,14 +566,7 @@ export class AlpineParticles {
     this.chunkLife[idx] = life;
   }
 
-  public update(
-    dt: number,
-    elapsed: number,
-    physics: SkiPhysics,
-    camX: number,
-    camY: number,
-    camZ: number
-  ): void {
+  public update(dt: number, physics: SkiPhysics): void {
     // 1. Emit continuous carving fountains & towering hockey-stop snow walls
     if (!physics.isAirborne && physics.sprayIntensity > 0.14 && physics.speed > 4.5) {
       const rightX = Math.cos(physics.yaw);
@@ -636,6 +642,7 @@ export class AlpineParticles {
 
     // Integrate powder plumes
     const drag = Math.exp(-2.8 * dt);
+    let anySprayAlive = false;
     for (let i = 0; i < POWDER_COUNT; i++) {
       const age = this.sprayAges[i] + dt;
       this.sprayAges[i] = age;
@@ -646,6 +653,7 @@ export class AlpineParticles {
       }
 
       const p3 = i * 3;
+      anySprayAlive = true;
       this.sprayVelocities[p3] *= drag;
       this.sprayVelocities[p3 + 1] = (this.sprayVelocities[p3 + 1] - 6.8 * dt) * drag;
       this.sprayVelocities[p3 + 2] *= drag;
@@ -659,13 +667,17 @@ export class AlpineParticles {
       this.sprayAlphas[i] = Math.sin(t * Math.PI) * (1.0 - t * 0.35);
     }
 
-    this.sprayPosAttr.needsUpdate = true;
-    this.sprayAlphaAttr.needsUpdate = true;
-    this.spraySizeAttr.needsUpdate = true;
+    this.sprayPoints.visible = anySprayAlive;
+    if (anySprayAlive) {
+      this.sprayPosAttr.needsUpdate = true;
+      this.sprayAlphaAttr.needsUpdate = true;
+      this.spraySizeAttr.needsUpdate = true;
+    }
 
     // Integrate 3D tumbling snow chunks (zero allocations!)
     const chunkDrag = Math.exp(-1.35 * dt);
     let anyChunkAlive = false;
+    let matricesChanged = false;
     for (let i = 0; i < CHUNK_COUNT; i++) {
       const age = this.chunkAge[i] + dt;
       this.chunkAge[i] = age;
@@ -677,7 +689,7 @@ export class AlpineParticles {
           this.tmpPos.set(0, -9999, 0);
           this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
           this.chunkMesh.setMatrixAt(i, this.tmpMat);
-          anyChunkAlive = true;
+          matricesChanged = true;
         }
         continue;
       }
@@ -705,41 +717,20 @@ export class AlpineParticles {
       this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
       this.chunkMesh.setMatrixAt(i, this.tmpMat);
     }
-    if (anyChunkAlive) {
+    this.chunkMesh.visible = anyChunkAlive;
+    if (anyChunkAlive || matricesChanged) {
       this.chunkMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // 3. Wrap ambient snowfall & diamond dust box smoothly around the moving camera
-    const boxW = SNOW_BOX_HALF_X * 2;
-    const boxH = SNOW_BOX_HALF_Y * 2;
-    const boxD = SNOW_BOX_HALF_Z * 2;
+    this.updateAir(dt);
+  }
 
-    for (let i = 0; i < this.activeAirCount; i++) {
-      const p3 = i * 3;
-      const seed = this.airSeeds[i];
-
-      const gust = Math.sin(elapsed * 0.62 + seed * 24.0);
-      const x = this.airPositions[p3] + (gust * (1.0 + this.windStrength * 1.8) + Math.sin(elapsed * 1.1 + seed * 19.0) * 0.65) * dt;
-      const y = this.airPositions[p3 + 1] - (1.8 + seed * 2.8 + this.snowIntensity * 2.8) * dt;
-      const z = this.airPositions[p3 + 2] + (gust * this.windStrength * 2.4 + Math.cos(elapsed * 0.9 + seed * 13.0) * 0.45) * dt;
-
-      let dx = x - camX;
-      let dy = y - camY;
-      let dz = z - camZ;
-
-      if (dx > SNOW_BOX_HALF_X) dx -= boxW;
-      else if (dx < -SNOW_BOX_HALF_X) dx += boxW;
-      if (dy > SNOW_BOX_HALF_Y) dy -= boxH;
-      else if (dy < -SNOW_BOX_HALF_Y) dy += boxH;
-      if (dz > SNOW_BOX_HALF_Z) dz -= boxD;
-      else if (dz < -SNOW_BOX_HALF_Z) dz += boxD;
-
-      this.airPositions[p3] = camX + dx;
-      this.airPositions[p3 + 1] = camY + dy;
-      this.airPositions[p3 + 2] = camZ + dz;
-    }
-
-    this.airPosAttr.needsUpdate = true;
+  public updateAir(dt: number): void {
+    if (this.activeAirCount === 0) return;
+    const wind = this.windStrength * (1 + this.storm.value * 1.7) * dt;
+    this.airDrift.x = (this.airDrift.x + wind) % (SNOW_BOX_HALF_X * 2);
+    this.airDrift.y = (this.airDrift.y - (2.2 + this.snowIntensity * 1.9) * dt) % (SNOW_BOX_HALF_Y * 2);
+    this.airDrift.z = (this.airDrift.z + wind * 0.52) % (SNOW_BOX_HALF_Z * 2);
   }
 
   public dispose(): void {

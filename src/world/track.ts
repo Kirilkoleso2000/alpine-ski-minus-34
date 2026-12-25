@@ -8,6 +8,10 @@ export const LAMP_SPACING_M = 34; // meters between alternating floodlight stree
 
 export type EndlessBiome = 'timber' | 'couloir' | 'powder_bowl' | 'kicker_park';
 
+export function kickerProfile(u: number): number {
+  return u * u * (1.15 - 0.15 * u);
+}
+
 /**
  * Analytical + procedural multi-track alpine ski slope generator.
  * Skier descends toward -Z (distance = -z).
@@ -237,8 +241,7 @@ export class AlpineTrack {
       const u = clamp((halfL - dz) / k.length, 0, 1);
       const dropMask = dz < -halfL ? 1.0 - smoothstep(0, 1.0, -halfL - dz) : 1.0;
       const sideMask = 1.0 - smoothstep(halfW * 0.85, halfW + 1.5, Math.abs(dx));
-      const rampProfile = u * u * (1.15 - 0.15 * u);
-      return k.height * rampProfile * sideMask * dropMask;
+      return k.height * kickerProfile(u) * sideMask * dropMask;
     }
 
     return 0;

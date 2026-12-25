@@ -1,5 +1,8 @@
-export type TimeOfDay = 'frost34' | 'alpenglow' | 'night';
-export type WeatherPresetId = 'clear' | 'snowfall' | 'heavy_snow' | 'blizzard';
+export const TIMES = ['frost34', 'alpenglow', 'evening', 'night'] as const;
+export const WEATHER = ['clear', 'snowfall', 'heavy_snow', 'blizzard'] as const;
+export type TimeOfDay = typeof TIMES[number];
+export type WeatherPresetId = typeof WEATHER[number];
+export type Language = 'en' | 'ru';
 
 export type TrackId =
   | 'alpenglow_ridge'
@@ -23,7 +26,9 @@ export interface GameSettings {
   visorSnow: number; // 0 .. 2; zero keeps the goggle frame without snow or frost
   quality: GraphicsQuality; // Ultra / High / Performance
   drsEnabled: boolean; // Adaptive effects and resolution targeting 60 FPS
-  showPerfStats: boolean; // Toggleable FPS / draw calls debug monitor
+  showPerfStats: boolean; // In-run FPS counter
+  headlamp: number; // 0 .. 2, brightness relative to the evening / night preset
+  language: Language;
   touchSensitivity: number; // 0.6 .. 1.6 mobile one-finger carving sensitivity
   timeOfDay: TimeOfDay;
   weather: WeatherPresetId;
