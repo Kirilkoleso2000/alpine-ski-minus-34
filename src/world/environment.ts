@@ -9,7 +9,6 @@ import {
   createAlpinePeaksMaterial,
   createAlpinePropMaterial,
   createAlpineRockMaterial,
-  createCastShadowMaterial,
   createContactAoMaterial,
   createSpruceMaterial,
   createStreetLampConeMaterial,
@@ -24,6 +23,96 @@ const CHUNKS_AHEAD = 6; // ~290m visible valley
 const MAX_SPRUCES_NEAR = 280;
 const MAX_SPRUCES_FAR = 360;
 const MAX_CAST_SHADOWS = 300;
+
+// Project onto the snow in world XZ. A tangent plane at a trunk can cut
+// through a rolling slope or appear edge-on in front of a distant tree.
+class TreeShadowMap {
+  public readonly enabled = { value: true };
+  public readonly bounds = new THREE.Vector4();
+  public readonly texture: THREE.CanvasTexture;
+  public count = 0;
+  private readonly trees = new Float32Array(MAX_CAST_SHADOWS * 3);
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly stamp = document.createElement('canvas');
+  private readonly lastSun = new THREE.Vector3();
+  private dirty = true;
+
+  constructor(private readonly atmo: AtmosphereUniforms) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1024;
+    this.ctx = canvas.getContext('2d')!;
+    this.texture = new THREE.CanvasTexture(canvas);
+    this.texture.flipY = false;
+    this.texture.minFilter = THREE.LinearFilter;
+    this.texture.generateMipmaps = false;
+
+    // Cache a tapered, soft silhouette once. Alpha accumulates in the map;
+    // the shader limits darkness even where many trees overlap.
+    this.stamp.width = 64;
+    this.stamp.height = 128;
+    const brush = this.stamp.getContext('2d')!;
+    const pixels = brush.createImageData(64, 128);
+    for (let y = 0; y < 128; y++) {
+      const t = (y + 0.5) / 128;
+      const width = 0.86 - 0.62 * t + 0.07 * Math.cos(t * 32);
+      const fade = Math.min(1, t * 9, (1 - t) * 4);
+      for (let x = 0; x < 64; x++) {
+        const r = (x - 31.5) / (32 * width);
+        const coverage = Math.max(0, 1 - r * r);
+        pixels.data[(y * 64 + x) * 4 + 3] = 205 * coverage * coverage * fade;
+      }
+    }
+    brush.putImageData(pixels, 0, 0);
+  }
+
+  public clear(): void {
+    this.count = 0;
+    this.dirty = true;
+  }
+
+  public add(x: number, z: number, scale: number): void {
+    const i = this.count++ * 3;
+    this.trees[i] = x;
+    this.trees[i + 1] = z;
+    this.trees[i + 2] = scale;
+  }
+
+  public update(): void {
+    if (!this.enabled.value) return;
+    const sun = this.atmo.uSunDir.value;
+    if (!this.dirty && this.lastSun.distanceToSquared(sun) < 0.000025) return;
+    this.lastSun.copy(sun);
+    this.dirty = false;
+    const ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, 1024, 1024);
+    this.texture.needsUpdate = true;
+    if (!this.count) return;
+
+    // Keep a fixed texel grid as the streaming window moves. Include space
+    // for the longest shadow plus a transparent border on every side.
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    for (let i = 0; i < this.count * 3; i += 3) {
+      minX = Math.min(minX, this.trees[i]);
+      maxX = Math.max(maxX, this.trees[i]);
+      minZ = Math.min(minZ, this.trees[i + 1]);
+      maxZ = Math.max(maxZ, this.trees[i + 1]);
+    }
+    const size = Math.max(320, Math.ceil(Math.max(maxX - minX + 64, maxZ - minZ + 64) / 64) * 64);
+    const ppm = 1024 / size;
+    const left = Math.floor((minX - 32) * ppm) / ppm;
+    const top = Math.floor((minZ - 32) * ppm) / ppm;
+    this.bounds.set(left, top, 1 / size, 1 / size);
+    const angle = Math.atan2(sun.x, -sun.z);
+    const c = Math.cos(angle) * ppm, s = Math.sin(angle) * ppm;
+    for (let i = 0; i < this.count * 3; i += 3) {
+      const scale = this.trees[i + 2];
+      const length = Math.min(26, scale * 8.2 / Math.max(0.3, sun.y * 2.2));
+      ctx.setTransform(c, s, -s, c, (this.trees[i] - left) * ppm, (this.trees[i + 1] - top) * ppm);
+      ctx.drawImage(this.stamp, -2.2 * scale, 0, 4.4 * scale, length);
+    }
+  }
+}
 const MAX_ROCKS = 120;
 const MAX_AO = 760;
 const MAX_POLES = 180;
@@ -619,7 +708,7 @@ export class AlpineEnvironment {
   private readonly spruceFarMesh: THREE.InstancedMesh;
   private readonly rockMesh: THREE.InstancedMesh;
   private readonly aoMesh: THREE.InstancedMesh;
-  private readonly castShadowMesh: THREE.InstancedMesh;
+  public readonly treeShadows: TreeShadowMap;
   private readonly poleMesh: THREE.InstancedMesh;
   private readonly kickerMesh: THREE.InstancedMesh;
   private readonly chaletMesh: THREE.InstancedMesh;
@@ -641,7 +730,6 @@ export class AlpineEnvironment {
   private readonly tmpUp = new THREE.Vector3(0, 1, 0);
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpColor = new THREE.Color();
-  private readonly tmpMat4 = new THREE.Matrix4();
   private readonly prevNearMissed = new Set<number>();
   private readonly chunkRng = new SeededRng(1);
 
@@ -677,22 +765,7 @@ export class AlpineEnvironment {
     this.aoMesh.frustumCulled = false;
     this.aoMesh.renderOrder = 2;
 
-    // 4. Long Directional Cast Conifer Shadows
-    const shadowGeo = new THREE.PlaneGeometry(1, 1, 1, 1);
-    shadowGeo.rotateX(-Math.PI * 0.5);
-    shadowGeo.translate(0, 0, 0.5);
-    const sUv = shadowGeo.attributes.uv;
-    const sPos = shadowGeo.attributes.position;
-    for (let i = 0; i < sPos.count; i++) {
-      sUv.setXY(i, sPos.getX(i) + 0.5, sPos.getZ(i));
-    }
-    this.castShadowMesh = new THREE.InstancedMesh(
-      shadowGeo,
-      createCastShadowMaterial(atmo),
-      MAX_CAST_SHADOWS
-    );
-    this.castShadowMesh.frustumCulled = false;
-    this.castShadowMesh.renderOrder = 1;
+    this.treeShadows = new TreeShadowMap(atmo);
 
     // 5. Orange Piste Marker Poles (вешки)
     this.poleMesh = new THREE.InstancedMesh(
@@ -753,7 +826,6 @@ export class AlpineEnvironment {
 
     this.group.add(
       this.peaksMesh,
-      this.castShadowMesh,
       this.aoMesh,
       this.spruceNearMesh,
       this.spruceFarMesh,
@@ -783,7 +855,7 @@ export class AlpineEnvironment {
       this.nearLodDist = 72;
       this.castShadowsEnabled = false;
     }
-    this.castShadowMesh.visible = this.castShadowsEnabled;
+    this.treeShadows.enabled.value = this.castShadowsEnabled;
     if (track !== undefined && camZ !== undefined) {
       this.lastCenterChunk = Number.NaN;
       this.rebuildWindow(track, Math.floor(-camZ / ENV_CHUNK_LEN), camZ);
@@ -852,7 +924,7 @@ export class AlpineEnvironment {
   private rebuildWindow(track: AlpineTrack, centerChunk: number, camZ: number): void {
     let spruceNearCount = 0;
     let spruceFarCount = 0;
-    let castShadowCount = 0;
+    this.treeShadows.clear();
     let rockCount = 0;
     let aoCount = 0;
     let poleCount = 0;
@@ -1128,11 +1200,11 @@ export class AlpineEnvironment {
 
         if (
           this.castShadowsEnabled &&
-          castShadowCount < MAX_CAST_SHADOWS &&
+          this.treeShadows.count < MAX_CAST_SHADOWS &&
           Math.abs(lateral) < hw + 26 &&
           distAhead < 195
         ) {
-          this.placeCastShadow(track, tx, ty, tz, scale, castShadowCount++);
+          this.treeShadows.add(tx, tz, scale);
         }
 
         if (isHazardTree && Math.abs(lateral) < hw + 25) {
@@ -1225,8 +1297,6 @@ export class AlpineEnvironment {
     this.aoMesh.count = aoCount;
     this.aoMesh.instanceMatrix.needsUpdate = true;
 
-    this.castShadowMesh.count = this.castShadowsEnabled ? castShadowCount : 0;
-    this.castShadowMesh.instanceMatrix.needsUpdate = true;
 
     this.poleMesh.count = poleCount;
     this.poleMesh.instanceMatrix.needsUpdate = true;
@@ -1270,37 +1340,8 @@ export class AlpineEnvironment {
     this.aoMesh.setMatrixAt(index, this.dummy.matrix);
   }
 
-  private placeCastShadow(
-    track: AlpineTrack,
-    x: number,
-    y: number,
-    z: number,
-    scale: number,
-    index: number
-  ): void {
-    track.getBaseNormal(x, z, this.tmpNormal);
-    const e = this.tmpMat4.elements;
-    e[0] = scale;
-    e[1] = 0;
-    e[2] = 0;
-    e[3] = 0;
-    e[4] = this.tmpNormal.x;
-    e[5] = this.tmpNormal.y;
-    e[6] = this.tmpNormal.z;
-    e[7] = 0;
-    e[8] = 0;
-    e[9] = 0;
-    e[10] = 1;
-    e[11] = 0;
-    e[12] = x;
-    e[13] = y;
-    e[14] = z;
-    e[15] = 1;
-
-    this.castShadowMesh.setMatrixAt(index, this.tmpMat4);
-  }
-
   public dispose(): void {
+    this.treeShadows.texture.dispose();
     const disposedMats = new Set<THREE.Material>();
     this.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {

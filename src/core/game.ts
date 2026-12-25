@@ -222,6 +222,10 @@ export class AlpineSkiGame {
 
     this.environment = new AlpineEnvironment(this.atmosphere.uniforms);
     this.scene.add(this.environment.group);
+    const shadows = this.environment.treeShadows;
+    snowMat.uniforms.uTreeShadowMap = { value: shadows.texture };
+    snowMat.uniforms.uTreeShadowBounds = { value: shadows.bounds };
+    snowMat.uniforms.uTreeShadows = shadows.enabled;
 
     this.particles = new AlpineParticles(this.atmosphere.uniforms);
     this.scene.add(this.particles.group);
@@ -732,6 +736,7 @@ export class AlpineSkiGame {
     this.postState.exposure = this.atmosphere.currentExposure;
     this.postState.gradeTint.copy(this.atmosphere.currentGradeTint);
 
+    this.environment.treeShadows.update();
     this.postProcessor.render(this.scene, this.helmetCam.camera, this.postState);
     this.updatePerfAndDrs(frameDt, this.postProcessor.lastDrawCalls);
   }

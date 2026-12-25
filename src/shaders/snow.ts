@@ -86,6 +86,9 @@ export function createAlpineSnowMaterial(
       uniform vec4 uTrailA[TRAIL_COUNT];
       uniform vec4 uTrailB[TRAIL_COUNT];
       uniform vec4 uTrailBounds;
+      uniform bool uTreeShadows;
+      uniform sampler2D uTreeShadowMap;
+      uniform vec4 uTreeShadowBounds;
 
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
@@ -101,7 +104,7 @@ export function createAlpineSnowMaterial(
         vec3 rnd = hash32(cell + vec2(freq * 4.13, freq * 2.37));
         vec2 crystalPos = 0.2 + rnd.xy * 0.6;
         float distInCell = length(f - crystalPos);
-        float pinMask = smoothstep(pinRadius, pinRadius * 0.18, distInCell);
+        float pinMask = 1.0 - smoothstep(pinRadius * 0.18, pinRadius, distInCell);
         if (pinMask <= 0.001) return 0.0;
 
         vec3 rnd2 = hash32(cell * 1.37 + vec2(19.4, 7.2) + floor(V.xz * 2.5) * 0.01);
@@ -220,7 +223,8 @@ export function createAlpineSnowMaterial(
         vec3 sunBounce = uSunColor * wrapDiff * surfaceAO * 0.46;
 
         float sssBack = pow(clamp(dot(V, -L + N * 0.42), 0.0, 1.0), 3.0);
-        float sssTerminator = exp(-pow((rawNdotL - 0.06) * 3.4, 2.0));
+        float terminatorDistance = (rawNdotL - 0.06) * 3.4;
+        float sssTerminator = exp(-terminatorDistance * terminatorDistance);
         vec3 sssContrib = uSssColor * (sssBack * 0.34 + sssTerminator * 0.24) * (0.35 + 0.65 * directSun) * (1.0 - ice * 0.5);
 
         // Specular sheen + sharp glossy glare on wind-scoured ice sheets!
@@ -228,7 +232,7 @@ export function createAlpineSnowMaterial(
         float ndh = max(dot(N, H), 0.0);
         float broadSpec = pow(ndh, mix(28.0, 56.0, groom)) * mix(0.14, 0.26, groom);
         float iceGlare = pow(ndh, 150.0) * ice * 1.45;
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.2);
+        float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 4.2);
 
         // 4. PINPOINT STOCHASTIC SPARKLE BRDF (Sun + Night Streetlamps + Headlamp)
         float nearMask = 1.0 - smoothstep(10.0, 34.0, camDist);
@@ -285,6 +289,16 @@ export function createAlpineSnowMaterial(
           + sparkleColor
           + streetSpec
           + lampSpec;
+
+        // Sample only on the terrain, before atmospheric fog. Shadows can no
+        // longer cross the horizon or darken props, skis, or trees.
+        if (uTreeShadows) {
+          vec2 shadowUv = (vWorldPos.xz - uTreeShadowBounds.xy) * uTreeShadowBounds.zw;
+          float shade = texture2D(uTreeShadowMap, shadowUv).a;
+          float daylight = smoothstep(0.08, 0.85, dot(uSunColor, vec3(0.3, 0.5, 0.2)));
+          float visibility = 1.0 - smoothstep(110.0, 145.0, camDist);
+          color = mix(color, uSkyShadowColor * 0.55, shade * daylight * visibility * 0.36);
+        }
 
         // Deep cold cobalt recessed shadow inside player ski tracks
         color = mix(color, uSkyShadowColor * 0.52, trailDepression * 0.54);
