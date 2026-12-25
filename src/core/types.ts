@@ -1,4 +1,5 @@
-export type WeatherPresetId = 'alpenglow' | 'frost34' | 'night' | 'snowfall' | 'heavy_snow' | 'blizzard';
+export type TimeOfDay = 'frost34' | 'alpenglow' | 'night';
+export type WeatherPresetId = 'clear' | 'snowfall' | 'heavy_snow' | 'blizzard';
 
 export type TrackId =
   | 'alpenglow_ridge'
@@ -24,6 +25,7 @@ export interface GameSettings {
   drsEnabled: boolean; // Adaptive effects and resolution targeting 60 FPS
   showPerfStats: boolean; // Toggleable FPS / draw calls debug monitor
   touchSensitivity: number; // 0.6 .. 1.6 mobile one-finger carving sensitivity
+  timeOfDay: TimeOfDay;
   weather: WeatherPresetId;
 }
 

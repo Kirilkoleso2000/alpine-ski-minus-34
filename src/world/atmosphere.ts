@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { clamp } from '../core/rng';
-import { MAX_ACTIVE_LAMPS, WeatherPresetId } from '../core/types';
+import { MAX_ACTIVE_LAMPS, TimeOfDay } from '../core/types';
 import { HelmetCamera } from '../camera/helmetCamera';
 import { AlpineTrack } from './track';
 
 export interface WeatherPresetConfig {
-  id: WeatherPresetId;
+  id: TimeOfDay;
   label: string;
   sunDir: THREE.Vector3;
   sunColor: THREE.Color; // Linear HDR
@@ -51,11 +51,9 @@ export interface AtmosphereUniforms {
   uLampCount: { value: number };
 }
 
-export const WEATHER_ORDER: WeatherPresetId[] = [
-  'alpenglow', 'frost34', 'night', 'snowfall', 'heavy_snow', 'blizzard',
-];
+export const WEATHER_ORDER: TimeOfDay[] = ['alpenglow', 'frost34', 'night'];
 
-export const WEATHER_PRESETS: Record<WeatherPresetId, WeatherPresetConfig> = {
+export const WEATHER_PRESETS: Record<string, WeatherPresetConfig> = {
   alpenglow: {
     id: 'alpenglow',
     label: 'ALPENGLOW',
@@ -122,61 +120,6 @@ export const WEATHER_PRESETS: Record<WeatherPresetId, WeatherPresetConfig> = {
     bloomThreshold: 1.08,
     exposure: 1.04,
   },
-  snowfall: {
-    id: 'snowfall', label: 'SNOWFALL',
-    sunDir: new THREE.Vector3(-0.42, 0.21, -0.88).normalize(),
-    sunColor: new THREE.Color().setRGB(1.16, 1.25, 1.38),
-    skyShadowColor: new THREE.Color().setRGB(0.13, 0.22, 0.36),
-    sssColor: new THREE.Color().setRGB(0.48, 0.68, 0.86),
-    fogColor: new THREE.Color().setRGB(0.42, 0.51, 0.62),
-    sunMieColor: new THREE.Color().setRGB(1.02, 1.16, 1.32),
-    skyZenithColor: new THREE.Color().setRGB(0.13, 0.22, 0.34),
-    skyHorizonColor: new THREE.Color().setRGB(0.48, 0.58, 0.68),
-    fogDensity: 0.009, heightFalloff: 0.009, mieStrength: 0.66,
-    headlampFactor: 0, starIntensity: 0, diamondDustFactor: 0.12,
-    gradeTint: new THREE.Color().setRGB(0.92, 0.98, 1.06),
-    bloomStrength: 0.4, bloomThreshold: 1.2, exposure: 0.96,
-  },
-  heavy_snow: {
-    id: 'heavy_snow', label: 'HEAVY SNOW',
-    sunDir: new THREE.Vector3(-0.38, 0.18, -0.9).normalize(),
-    sunColor: new THREE.Color().setRGB(1.04, 1.14, 1.28),
-    skyShadowColor: new THREE.Color().setRGB(0.16, 0.24, 0.36),
-    sssColor: new THREE.Color().setRGB(0.42, 0.62, 0.8),
-    fogColor: new THREE.Color().setRGB(0.47, 0.54, 0.62),
-    sunMieColor: new THREE.Color().setRGB(0.9, 1.02, 1.16),
-    skyZenithColor: new THREE.Color().setRGB(0.18, 0.25, 0.35),
-    skyHorizonColor: new THREE.Color().setRGB(0.52, 0.59, 0.66),
-    fogDensity: 0.017, heightFalloff: 0.007, mieStrength: 0.48,
-    headlampFactor: 0, starIntensity: 0, diamondDustFactor: 0.04,
-    gradeTint: new THREE.Color().setRGB(0.94, 0.98, 1.03),
-    bloomStrength: 0.34, bloomThreshold: 1.24, exposure: 0.9,
-  },
-  blizzard: {
-    id: 'blizzard', label: 'BLIZZARD',
-    sunDir: new THREE.Vector3(-0.3, 0.13, -0.94).normalize(),
-    sunColor: new THREE.Color().setRGB(0.9, 1.0, 1.12),
-    skyShadowColor: new THREE.Color().setRGB(0.19, 0.25, 0.34),
-    sssColor: new THREE.Color().setRGB(0.34, 0.5, 0.68),
-    fogColor: new THREE.Color().setRGB(0.52, 0.57, 0.63),
-    sunMieColor: new THREE.Color().setRGB(0.78, 0.9, 1.04),
-    skyZenithColor: new THREE.Color().setRGB(0.22, 0.28, 0.36),
-    skyHorizonColor: new THREE.Color().setRGB(0.57, 0.62, 0.68),
-    fogDensity: 0.029, heightFalloff: 0.005, mieStrength: 0.34,
-    headlampFactor: 0, starIntensity: 0, diamondDustFactor: 0,
-    gradeTint: new THREE.Color().setRGB(0.96, 0.99, 1.02),
-    bloomStrength: 0.28, bloomThreshold: 1.28, exposure: 0.84,
-  },
-};
-
-export const WEATHER_SNOW_INTENSITY: Record<WeatherPresetId, number> = {
-  alpenglow: 1.0, frost34: 1.0, night: 1.0,
-  snowfall: 1.2, heavy_snow: 1.5, blizzard: 1.8,
-};
-
-export const WEATHER_WIND: Record<WeatherPresetId, number> = {
-  alpenglow: 0.25, frost34: 0.55, night: 0.35,
-  snowfall: 1.0, heavy_snow: 2.0, blizzard: 4.2,
 };
 
 /**
@@ -191,7 +134,7 @@ export class AlpineAtmosphere {
   public readonly hemiLight: THREE.HemisphereLight;
   public readonly dynamicLampLights: THREE.PointLight[] = [];
 
-  public currentPresetId: WeatherPresetId = 'alpenglow';
+  public currentPresetId: TimeOfDay = 'alpenglow';
   public currentGradeTint = new THREE.Color(1, 1, 1);
   public currentBloomStrength = 0.48;
   public currentBloomThreshold = 1.16;
@@ -386,7 +329,7 @@ export class AlpineAtmosphere {
     }
   }
 
-  public setPreset(id: WeatherPresetId, instant = false): void {
+  public setPreset(id: TimeOfDay, instant = false): void {
     this.currentPresetId = id;
     if (instant) {
       const p = WEATHER_PRESETS[id];
@@ -413,7 +356,7 @@ export class AlpineAtmosphere {
     }
   }
 
-  public cyclePreset(): WeatherPresetId {
+  public cyclePreset(): TimeOfDay {
     const idx = WEATHER_ORDER.indexOf(this.currentPresetId);
     const next = WEATHER_ORDER[(idx + 1) % WEATHER_ORDER.length];
     this.setPreset(next, false);

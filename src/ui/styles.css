@@ -544,7 +544,7 @@ body,
 
 .seg-row[data-group="weather"] {
   grid-auto-flow: row;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .seg-grid-2 {

@@ -1,18 +1,18 @@
-import { GameMode, SPRINT_DISTANCE_M, TrackId, WeatherPresetId } from '../core/types';
+import { GameMode, SPRINT_DISTANCE_M, TimeOfDay, TrackId } from '../core/types';
 
 export interface TrackConfig {
   id: TrackId;
   name: string;
   subtitle: string;
-  badge: string;
   mode: GameMode;
   targetDistanceM: number;
   seed: number;
   difficulty: number; // 1..5 route rating, reflected by turn rhythm and terrain features
   turnAmplitude: number; // Additional short-radius S-turn component in meters
   turnFrequency: number; // Short-turn frequency in radians per meter
-  defaultWeather: WeatherPresetId;
-  groomBaseWidth: number;
+  defaultTime: TimeOfDay;
+  badge: string;
+  groomBaseWidth: number; // Half-width in metres, also used for roadside objects
   curveAmp: number;
   slopeSteepness: number; // Base vertical drop per meter
   kickerChance: number; // 0..1 per 110m chunk
@@ -44,8 +44,8 @@ export const TRACK_CONFIGS: Record<TrackId, TrackConfig> = {
     difficulty: 2,
     turnAmplitude: 5.4,
     turnFrequency: 0.023,
-    defaultWeather: 'alpenglow',
-    groomBaseWidth: 17.2,
+    defaultTime: 'alpenglow',
+    groomBaseWidth: 21.2,
     curveAmp: 1.0,
     slopeSteepness: 0.32,
     kickerChance: 0.82,
@@ -68,8 +68,8 @@ export const TRACK_CONFIGS: Record<TrackId, TrackConfig> = {
     difficulty: 3,
     turnAmplitude: 6.8,
     turnFrequency: 0.026,
-    defaultWeather: 'night',
-    groomBaseWidth: 16.5,
+    defaultTime: 'night',
+    groomBaseWidth: 20.5,
     curveAmp: 0.92,
     slopeSteepness: 0.31,
     kickerChance: 0.68,
@@ -92,8 +92,8 @@ export const TRACK_CONFIGS: Record<TrackId, TrackConfig> = {
     difficulty: 5,
     turnAmplitude: 9.2,
     turnFrequency: 0.029,
-    defaultWeather: 'frost34',
-    groomBaseWidth: 14.2,
+    defaultTime: 'frost34',
+    groomBaseWidth: 18.2,
     curveAmp: 1.15,
     slopeSteepness: 0.335,
     kickerChance: 0.56,
@@ -116,8 +116,8 @@ export const TRACK_CONFIGS: Record<TrackId, TrackConfig> = {
     difficulty: 4,
     turnAmplitude: 8.0,
     turnFrequency: 0.025,
-    defaultWeather: 'alpenglow',
-    groomBaseWidth: 16.0,
+    defaultTime: 'alpenglow',
+    groomBaseWidth: 20.0,
     curveAmp: 1.08,
     slopeSteepness: 0.325,
     kickerChance: 0.72,

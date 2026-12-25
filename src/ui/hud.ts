@@ -6,6 +6,7 @@ import {
   RunTelemetry,
   TrackId,
   WeatherPresetId,
+  TimeOfDay,
 } from '../core/types';
 import { WEATHER_PRESETS } from '../world/atmosphere';
 import { TRACK_CONFIGS, TRACK_ORDER } from '../world/tracks';
@@ -15,9 +16,11 @@ export interface HudCallbacks {
   onSelectTrack: (trackId: TrackId) => void;
   onResume: () => void;
   onRestart: () => void;
+  onReturnToMenu: () => void;
   onTogglePause: () => void;
   onCycleWeather: () => void;
   onSelectWeather: (id: WeatherPresetId) => void;
+  onSelectTime: (id: TimeOfDay) => void;
   onSettingsChange: (patch: Partial<GameSettings>) => void;
 }
 
@@ -179,7 +182,7 @@ export class AlpineHud {
 
           <div class="hud-controls-top ui-interactive">
             <button class="hud-chip-btn hud-desktop-only" id="btn-hud-weather" type="button">
-              <span id="hud-weather-label">${WEATHER_PRESETS[settings.weather].label}</span>
+              <span id="hud-weather-label">${settings.weather === 'clear' ? 'CLEAR' : WEATHER_PRESETS[settings.weather]?.label ?? settings.weather.toUpperCase()}</span>
               <span class="hud-chip-key">L</span>
             </button>
             <button class="hud-chip-btn hud-desktop-only" id="btn-hud-pause-desktop" type="button">
@@ -243,11 +246,15 @@ export class AlpineHud {
           </div>
 
           <div class="seg-group">
-            <div class="seg-label">Light and weather [L]</div>
+            <div class="seg-label">Time of day</div>
+            <div class="seg-row" data-group="time">
+              <button type="button" class="seg-btn ${settings.timeOfDay === 'alpenglow' ? 'active' : ''}" data-time="alpenglow">Sunset</button>
+              <button type="button" class="seg-btn ${settings.timeOfDay === 'frost34' ? 'active' : ''}" data-time="frost34">Frost −34°</button>
+              <button type="button" class="seg-btn ${settings.timeOfDay === 'night' ? 'active' : ''}" data-time="night">Night</button>
+            </div>
+            <div class="seg-label">Snowfall</div>
             <div class="seg-row" data-group="weather">
-              <button type="button" class="seg-btn ${settings.weather === 'alpenglow' ? 'active' : ''}" data-weather="alpenglow">Sunset</button>
-              <button type="button" class="seg-btn ${settings.weather === 'frost34' ? 'active' : ''}" data-weather="frost34">Frost −34°</button>
-              <button type="button" class="seg-btn ${settings.weather === 'night' ? 'active' : ''}" data-weather="night">Night</button>
+              <button type="button" class="seg-btn ${settings.weather === 'clear' ? 'active' : ''}" data-weather="clear">Clear</button>
               <button type="button" class="seg-btn ${settings.weather === 'snowfall' ? 'active' : ''}" data-weather="snowfall">Snow</button>
               <button type="button" class="seg-btn ${settings.weather === 'heavy_snow' ? 'active' : ''}" data-weather="heavy_snow">Heavy</button>
               <button type="button" class="seg-btn ${settings.weather === 'blizzard' ? 'active' : ''}" data-weather="blizzard">Blizzard</button>
@@ -363,11 +370,15 @@ export class AlpineHud {
           </div>
 
           <div class="seg-group">
-            <div class="seg-label">Weather [L]</div>
+            <div class="seg-label">Time of day</div>
+            <div class="seg-row" data-group="time">
+              <button type="button" class="seg-btn ${settings.timeOfDay === 'alpenglow' ? 'active' : ''}" data-time="alpenglow">Sunset</button>
+              <button type="button" class="seg-btn ${settings.timeOfDay === 'frost34' ? 'active' : ''}" data-time="frost34">Frost −34°</button>
+              <button type="button" class="seg-btn ${settings.timeOfDay === 'night' ? 'active' : ''}" data-time="night">Night</button>
+            </div>
+            <div class="seg-label">Snowfall [L]</div>
             <div class="seg-row" data-group="weather">
-              <button type="button" class="seg-btn ${settings.weather === 'alpenglow' ? 'active' : ''}" data-weather="alpenglow">Sunset</button>
-              <button type="button" class="seg-btn ${settings.weather === 'frost34' ? 'active' : ''}" data-weather="frost34">Frost −34°</button>
-              <button type="button" class="seg-btn ${settings.weather === 'night' ? 'active' : ''}" data-weather="night">Night</button>
+              <button type="button" class="seg-btn ${settings.weather === 'clear' ? 'active' : ''}" data-weather="clear">Clear</button>
               <button type="button" class="seg-btn ${settings.weather === 'snowfall' ? 'active' : ''}" data-weather="snowfall">Snow</button>
               <button type="button" class="seg-btn ${settings.weather === 'heavy_snow' ? 'active' : ''}" data-weather="heavy_snow">Heavy</button>
               <button type="button" class="seg-btn ${settings.weather === 'blizzard' ? 'active' : ''}" data-weather="blizzard">Blizzard</button>
@@ -458,7 +469,7 @@ export class AlpineHud {
       this.callbacks.onRestart();
     });
     this.root.querySelector('#btn-result-menu')!.addEventListener('click', () => {
-      this.callbacks.onTogglePause();
+      this.callbacks.onReturnToMenu();
     });
 
     // Track selection cards in Start menu
@@ -486,6 +497,9 @@ export class AlpineHud {
         this.syncWeatherUI(w);
         this.callbacks.onSelectWeather(w);
       });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((btn) => {
+      btn.addEventListener('click', () => this.callbacks.onSelectTime(btn.dataset.time as TimeOfDay));
     });
 
     // Quality segmented buttons (Ultra / High / Performance)
@@ -603,9 +617,18 @@ export class AlpineHud {
   }
 
   public syncWeatherUI(weather: WeatherPresetId): void {
-    this.weatherChipLabelEl.textContent = WEATHER_PRESETS[weather].label;
+    const labels: Record<string, string> = {
+      clear: 'CLEAR', snowfall: 'SNOW', heavy_snow: 'HEAVY SNOW', blizzard: 'BLIZZARD',
+    };
+    this.weatherChipLabelEl.textContent = labels[weather];
     this.root.querySelectorAll<HTMLButtonElement>('[data-weather]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.weather === weather);
+    });
+  }
+
+  public syncTimeUI(time: TimeOfDay): void {
+    this.root.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.time === time);
     });
   }
 
@@ -665,8 +688,8 @@ export class AlpineHud {
       this.resultHeadingEl.textContent = 'Crash';
         this.resultSubEl.textContent =
           resultData.mode === 'sprint'
-            ? `${cfg.name} · crashed at ${Math.round(t.distanceM)} m. Press R to restart instantly.`
-            : `${cfg.name} · distance ${Math.round(t.distanceM)} m. Press R for a new run.`;
+            ? `${cfg.name} · crashed at ${Math.round(t.distanceM)} m.`
+            : `${cfg.name} · distance ${Math.round(t.distanceM)} m.`;
       } else {
         this.resultHeadingEl.textContent = resultData.newRecord
           ? `Record · ${cfg.name}`

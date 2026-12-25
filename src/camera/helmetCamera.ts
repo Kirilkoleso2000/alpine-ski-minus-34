@@ -189,12 +189,12 @@ export class HelmetCamera {
   ): void {
     // 1. Trigger velocity-proportional landing knee-compression spring
     if (physics.events.landedImpact > 0) {
-      this.springVel -= 4.0 + physics.events.landedImpact * 5.8;
+      this.springVel -= 1.8 + physics.events.landedImpact * 4.0;
     }
 
     // Damped spring-mass suspension for knee-flex landing compression & elastic rebound
     const stiffness = 58.0;
-    const damping = 9.8;
+    const damping = 12.0;
     const springAcc = -stiffness * this.springOffset - damping * this.springVel;
     this.springVel += springAcc * dt;
     this.springOffset = clamp(this.springOffset + this.springVel * dt, -0.58, 0.26);
@@ -234,9 +234,9 @@ export class HelmetCamera {
     const hardpackAmp = !physics.isAirborne
       ? (physics.groomFactor + physics.iceFactor * 0.65) *
         clamp(physics.speedKmh / 95, 0, 1) *
-        (0.0075 + physics.carveIntensity * 0.011 + physics.tuck * 0.005)
+        (0.003 + physics.carveIntensity * 0.004 + physics.tuck * 0.002)
       : 0;
-    const brakeShudder = !physics.isAirborne ? physics.hockeyStopWall * 0.021 : 0;
+    const brakeShudder = !physics.isAirborne ? physics.hockeyStopWall * 0.009 : 0;
     const chatterY =
       Math.sin(this.chatterPhase) * hardpackAmp +
       Math.sin(elapsed * 44.0) * brakeShudder;

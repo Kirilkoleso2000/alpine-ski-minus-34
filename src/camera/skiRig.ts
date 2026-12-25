@@ -337,9 +337,16 @@ export class FirstPersonSkiRig {
     camera.add(this.group);
   }
 
+  public reset(): void {
+    this.animRoll = this.animSkid = this.animSink = this.animAirPitch = 0;
+    this.animTuck = this.animBrake = this.landingSlap = this.landingVibration = 0;
+    this.snowCling = 0.08;
+    this.chatterPhase = 0;
+  }
+
   public triggerLanding(impact: number): void {
-    this.landingSlap = clamp(0.45 + impact * 0.65, 0, 1.1);
-    this.landingVibration = clamp(0.5 + impact * 0.55, 0, 1.0);
+    this.landingSlap = 0.16 + impact * 0.46;
+    this.landingVibration = impact;
     // Landing kicks a dusting of snow onto the ski shovels
     this.snowCling = clamp(this.snowCling + 0.28 + impact * 0.32, 0, 0.95);
   }
@@ -375,17 +382,17 @@ export class FirstPersonSkiRig {
       : 0.0;
     this.animAirPitch = lerp(this.animAirPitch, targetAirPitch, clamp(dt * 7.5, 0, 1));
 
-    // High-frequency vibration on corduroy/ice + heavy chatter on hockey-stop + landing tip flutter
-    this.chatterPhase += dt * (46.0 + physics.speed * 2.6 + this.animBrake * 28.0);
+    // Keep the tips steady in flight and let both skis ride the same surface ripple.
+    this.chatterPhase += dt * (20 + physics.speed * 0.92 + this.animBrake * 8);
     const surfaceHardness = clamp(physics.groomFactor + physics.iceFactor * 0.5, 0, 1.3);
     const chatterAmp = !physics.isAirborne
       ? surfaceHardness *
           clamp(physics.speedKmh / 95, 0.1, 1.1) *
-          (0.0085 + physics.carveIntensity * 0.015 + this.animBrake * 0.022) +
-        this.landingVibration * 0.026
-      : 0.002;
+          (0.0025 + physics.carveIntensity * 0.004 + this.animBrake * 0.006) +
+        this.landingVibration * 0.008
+      : 0;
     const leftChatter = Math.sin(this.chatterPhase) * chatterAmp;
-    const rightChatter = Math.sin(this.chatterPhase * 1.17 + 1.3) * chatterAmp;
+    const rightChatter = Math.sin(this.chatterPhase + 0.55) * chatterAmp;
 
     // 1. Ski Transform:
     // - Tuck sets skis completely flat & parallel on base
@@ -396,19 +403,19 @@ export class FirstPersonSkiRig {
     const stance = lerp(0.23, 0.175, this.animTuck) + this.animBrake * 0.04;
 
     const tuckFlat = 1.0 - this.animTuck * 0.55;
-    const brakeSign = this.animSkid >= 0 ? 1 : -1;
+    const signedBrake = this.animSkid / 1.24;
     // Expressive 65-75 deg sideways slash on hockey-stop (animSkid reaches ~1.20 rad!)
     const skiYaw = -this.animRoll * 0.16 * tuckFlat - this.animSkid * 0.96;
     // Hard inward edge roll when slashing sideways in hockey-stop + carving edge roll
-    const skiRoll = -this.animRoll * 0.56 * tuckFlat - this.animBrake * brakeSign * 0.42;
+    const skiRoll = -this.animRoll * 0.56 * tuckFlat - signedBrake * 0.42;
     const skiPitch = 0.24 + this.animAirPitch - this.landingSlap * 0.16 + this.animBrake * 0.08;
-    const leadOffset = this.animRoll * 0.068 + this.animBrake * brakeSign * 0.09;
+    const leadOffset = this.animRoll * 0.068 + signedBrake * 0.09;
 
     this.leftSkiPivot.position.set(-stance, baseY + leftChatter, baseZ - leadOffset);
-    this.leftSkiPivot.rotation.set(skiPitch + leftChatter * 2.8, skiYaw, skiRoll, 'YXZ');
+    this.leftSkiPivot.rotation.set(skiPitch + leftChatter * 1.6, skiYaw, skiRoll, 'YXZ');
 
     this.rightSkiPivot.position.set(stance, baseY + rightChatter, baseZ + leadOffset);
-    this.rightSkiPivot.rotation.set(skiPitch + rightChatter * 2.8, skiYaw, skiRoll, 'YXZ');
+    this.rightSkiPivot.rotation.set(skiPitch + rightChatter * 1.6, skiYaw, skiRoll, 'YXZ');
 
     // 2. Poles + Winter Gloves / Jacket Cuffs Animation:
     // - Cruising: sleek carbon pole shafts frame the lower corners; gloved grips peek subtly near bottom edges

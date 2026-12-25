@@ -1,9 +1,15 @@
 import * as THREE from 'three';
-import { GraphicsQuality } from '../core/types';
+import { GraphicsQuality, WeatherPresetId } from '../core/types';
 import { SkiPhysics } from '../physics/skiPhysics';
 import { ALPINE_COMMON_GLSL } from '../shaders/atmosphereGlsl';
-import { WeatherPresetId } from '../core/types';
-import { AtmosphereUniforms, WEATHER_SNOW_INTENSITY, WEATHER_WIND } from './atmosphere';
+import { AtmosphereUniforms } from './atmosphere';
+
+const WEATHER_SNOW_INTENSITY: Record<string, number> = {
+  clear: 0, snowfall: 1.2, heavy_snow: 1.5, blizzard: 1.8,
+};
+const WEATHER_WIND: Record<string, number> = {
+  clear: 0, snowfall: 1.0, heavy_snow: 2.0, blizzard: 4.2,
+};
 
 const POWDER_COUNT = 340;
 const CHUNK_COUNT = 180;

@@ -27,6 +27,7 @@ import {
   RunTelemetry,
   TrackId,
   WeatherPresetId,
+  TimeOfDay,
 } from './types';
 
 const FIXED_DT = 1 / 120;
@@ -163,7 +164,8 @@ export class AlpineSkiGame {
       drsEnabled: true,
       showPerfStats: false,
       touchSensitivity: 1.0,
-      weather: TRACK_CONFIGS[this.selectedTrackId].defaultWeather,
+      timeOfDay: TRACK_CONFIGS[this.selectedTrackId].defaultTime,
+      weather: 'clear',
     };
 
     for (let i = 0; i < VISOR_FLAKE_COUNT; i++) {
@@ -263,16 +265,18 @@ export class AlpineSkiGame {
         onSelectTrack: (trackId) => this.previewTrackInMenu(trackId),
         onResume: () => this.resumeRun(),
         onRestart: () => this.startRun(this.selectedTrackId),
+        onReturnToMenu: () => this.returnToMenu(),
         onTogglePause: () => this.togglePause(),
         onCycleWeather: () => this.cycleWeather(),
         onSelectWeather: (w) => this.setWeather(w),
+        onSelectTime: (time) => this.setTimeOfDay(time),
         onSettingsChange: (patch) => this.updateSettings(patch),
       }
     );
 
     // Apply initial quality tier & initialize live scenic menu flyover
     this.applyQuality(this.settings.quality);
-    this.atmosphere.setPreset(this.settings.weather, true);
+    this.atmosphere.setPreset(this.settings.timeOfDay, true);
     this.particles.setWeather(this.settings.weather);
     this.physics.reset(this.track);
     this.terrain.forceRebuild(this.track, 0);
@@ -328,10 +332,6 @@ export class AlpineSkiGame {
     this.selectedTrackId = trackId;
     const cfg = TRACK_CONFIGS[trackId];
     this.mode = cfg.mode;
-    this.settings.weather = cfg.defaultWeather;
-    this.atmosphere.setPreset(cfg.defaultWeather, false);
-    this.particles.setWeather(cfg.defaultWeather);
-    this.hud.syncWeatherUI(cfg.defaultWeather);
     this.hud.syncTrackUI(trackId);
 
     this.track.configure(trackId, cfg.seed);
@@ -343,18 +343,10 @@ export class AlpineSkiGame {
 
   private startRun(trackId: TrackId): void {
     this.sound.unlock();
-    const trackChanged = trackId !== this.selectedTrackId;
     this.selectedTrackId = trackId;
     const cfg = TRACK_CONFIGS[trackId];
     this.mode = cfg.mode;
 
-    // Auto-adopt track's signature weather when switching tracks (user can always override with [L])
-    if (trackChanged) {
-      this.settings.weather = cfg.defaultWeather;
-      this.atmosphere.setPreset(cfg.defaultWeather, true);
-      this.particles.setWeather(cfg.defaultWeather);
-      this.hud.syncWeatherUI(cfg.defaultWeather);
-    }
     this.hud.syncTrackUI(trackId);
 
     // Deterministic seed for Sprint 2.5km tracks (fair Ghost competition); fresh seed for Endless
@@ -367,6 +359,7 @@ export class AlpineSkiGame {
 
     this.physics.reset(this.track);
     this.helmetCam.reset(this.physics);
+    this.skiRig.reset();
     this.terrain.forceRebuild(this.track, this.physics.z);
     this.environment.reset(this.track, this.physics.z);
     this.particles.reset(this.physics.x, this.physics.y + 1.6, this.physics.z);
@@ -398,10 +391,15 @@ export class AlpineSkiGame {
       this.hud.setState('paused', this.selectedTrackId, this.ghost.bestTimeSec);
     } else if (this.state === 'paused') {
       this.resumeRun();
-    } else if (this.state === 'finished' || this.state === 'crashed') {
-      this.state = 'paused';
-      this.hud.setState('paused', this.selectedTrackId, this.ghost.bestTimeSec);
     }
+  }
+
+  private returnToMenu(): void {
+    this.input.resetAll();
+    this.sound.setMuted(false);
+    this.state = 'menu';
+    this.skiRig.group.visible = false;
+    this.hud.setState('menu', this.selectedTrackId, this.ghost.bestTimeSec);
   }
 
   private resumeRun(): void {
@@ -415,7 +413,8 @@ export class AlpineSkiGame {
   }
 
   private cycleWeather(): void {
-    const next = this.atmosphere.cyclePreset();
+    const order: WeatherPresetId[] = ['clear', 'snowfall', 'heavy_snow', 'blizzard'];
+    const next = order[(order.indexOf(this.settings.weather) + 1) % order.length];
     this.settings.weather = next;
     this.particles.setWeather(next);
     this.hud.syncWeatherUI(next);
@@ -423,9 +422,14 @@ export class AlpineSkiGame {
 
   private setWeather(weather: WeatherPresetId): void {
     this.settings.weather = weather;
-    this.atmosphere.setPreset(weather, false);
     this.particles.setWeather(weather);
     this.hud.syncWeatherUI(weather);
+  }
+
+  private setTimeOfDay(time: TimeOfDay): void {
+    this.settings.timeOfDay = time;
+    this.atmosphere.setPreset(time, false);
+    this.hud.syncTimeUI(time);
   }
 
   private updateSettings(patch: Partial<GameSettings>): void {
@@ -441,9 +445,12 @@ export class AlpineSkiGame {
       this.input.touchSensitivity = patch.touchSensitivity;
     }
     if (patch.weather !== undefined) {
-      this.atmosphere.setPreset(patch.weather, false);
       this.particles.setWeather(patch.weather);
       this.hud.syncWeatherUI(patch.weather);
+    }
+    if (patch.timeOfDay !== undefined) {
+      this.atmosphere.setPreset(patch.timeOfDay, false);
+      this.hud.syncTimeUI(patch.timeOfDay);
     }
     if (patch.quality !== undefined) {
       this.applyQuality(patch.quality);
@@ -548,8 +555,8 @@ export class AlpineSkiGame {
 
     // Subtle spawn pressure from hockey-stop, deep powder carving, or −34° snowfall
     const snowAmount = this.settings.visorSnow;
-    const weatherDrip = this.settings.weather === 'frost34'
-      ? 0.34
+    const weatherDrip = this.settings.weather === 'clear'
+      ? 0.12
       : this.settings.weather === 'snowfall'
         ? 0.48
         : this.settings.weather === 'heavy_snow'
@@ -842,7 +849,7 @@ export class AlpineSkiGame {
       if (this.comboTimer === 0) this.comboCount = 0;
     }
 
-    const frostFactor = this.settings.weather === 'frost34'
+    const frostFactor = this.settings.timeOfDay === 'frost34'
       ? 0.14
       : this.settings.weather === 'snowfall'
         ? 0.08

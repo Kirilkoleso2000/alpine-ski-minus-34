@@ -126,6 +126,7 @@ export class SkiPhysics {
     this.nearMissBoost = 0;
     this.coyoteTimer = 0;
     this.prevSlopePitch = 0;
+    this.skidDir = 1;
 
     this.lastTrailX = this.x;
     this.lastTrailZ = this.z;
@@ -194,7 +195,7 @@ export class SkiPhysics {
     }
 
     const edgeResponsiveness = this.isAirborne
-      ? 3.5
+      ? 9.0
       : lerp(6.8, 11.8, this.groomFactor) * lerp(1.0, 0.85, this.iceFactor);
     this.edgeAngle = lerp(this.edgeAngle, steerInput, clamp(dt * edgeResponsiveness, 0, 1));
 
@@ -205,7 +206,7 @@ export class SkiPhysics {
     // Heading yaw update: sharper carve bite on corduroy, slicker drift on ice, floatier arcs in powder
     const speedFactor = clamp(this.speed / 18.0, 0.35, 1.4);
     const turnRate = this.isAirborne
-      ? 0.45
+      ? 1.05
       : lerp(1.32, 1.9, this.groomFactor) *
         lerp(1.0, 0.86, this.iceFactor) *
         (1.0 - this.tuck * 0.22);
@@ -304,12 +305,16 @@ export class SkiPhysics {
         1.5
       );
     } else {
-      // Airborne: light air drag + gentle mid-air steering polish
+      // Redirect momentum towards the skis, without adding speed or turning
+      // the full carving arc in mid-air. Neutral input preserves the jump line.
       const airDrag = Math.exp(-0.08 * dt);
-      this.vx *= airDrag;
-      this.vz *= airDrag;
-      this.vx += rightX * steerInput * 2.2 * dt;
-      this.vz += rightZ * steerInput * 2.2 * dt;
+      const lateral = this.vx * rightX + this.vz * rightZ;
+      const turn = clamp(lateral * 4.5, -16, 16) * Math.abs(steerInput) * dt / Math.max(this.speed, 1);
+      const cos = Math.cos(turn) * airDrag;
+      const sin = Math.sin(turn) * airDrag;
+      const vx = this.vx;
+      this.vx = vx * cos + this.vz * sin;
+      this.vz = this.vz * cos - vx * sin;
 
       this.carveIntensity = lerp(this.carveIntensity, 0, clamp(dt * 8, 0, 1));
       this.sprayIntensity = lerp(this.sprayIntensity, 0, clamp(dt * 12, 0, 1));
